@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Logo } from './Logo';
+
+const NAV = [
+  { to: '/analyzer', label: 'Analyzer' },
+  { to: '/rules', label: 'Rules' },
+  { to: '/pricing', label: 'Pricing' },
+  { to: '/docs', label: 'Docs' },
+];
+
+export function Header() {
+  const [open, setOpen] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname]);
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-line/80 bg-canvas/85 backdrop-blur-md">
+      <div className="container-page flex h-16 items-center justify-between gap-4">
+        <Logo />
+        <nav className="hidden items-center gap-1 md:flex" aria-label="Main navigation">
+          {NAV.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) =>
+                `rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  isActive ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2/70 hover:text-fg'
+                }`
+              }
+            >
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="hidden items-center gap-2 md:flex">
+          <Link to="/account" className="btn-quiet">
+            Account
+          </Link>
+          <Link to="/analyzer" className="btn-primary !py-2 !text-xs">
+            Scan a migration
+          </Link>
+        </div>
+        <button
+          type="button"
+          className="btn-ghost !p-2 md:hidden"
+          aria-label={open ? 'Close menu' : 'Open menu'}
+          aria-expanded={open}
+          aria-controls="mobile-nav"
+          onClick={() => setOpen((value) => !value)}
+        >
+          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            {open ? (
+              <path d="M6 6l12 12M18 6 6 18" strokeLinecap="round" />
+            ) : (
+              <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
+            )}
+          </svg>
+        </button>
+      </div>
+      {open ? (
+        <div id="mobile-nav" className="border-t border-line bg-canvas md:hidden">
+          <nav className="container-page flex flex-col gap-1 py-3" aria-label="Mobile navigation">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  `rounded-lg px-3 py-2.5 text-sm font-medium ${
+                    isActive ? 'bg-surface-2 text-fg' : 'text-muted hover:text-fg'
+                  }`
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+            <Link to="/account" className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted hover:text-fg">
+              Account
+            </Link>
+            <Link to="/analyzer" className="btn-primary mt-2">
+              Scan a migration
+            </Link>
+          </nav>
+        </div>
+      ) : null}
+    </header>
+  );
+}

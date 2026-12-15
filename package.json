@@ -9,6 +9,7 @@
     "apps/*"
   ],
   "scripts": {
+    "predev": "npm run build:engine && npm run seo",
     "dev": "npm run dev -w @migrasafe/web",
     "build": "npm run build:engine && npm run seo && npm run build:web && npm run build:api && npm run build:cli",
     "build:engine": "npm run build -w @migrasafe/engine",
