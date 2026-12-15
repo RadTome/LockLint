@@ -4,7 +4,7 @@
   "description": "CI-friendly Postgres migration safety checker.",
   "type": "module",
   "bin": {
-    "migrasafe": "./dist/index.js"
+    "migrasafe": "./dist/cli.js"
   },
   "main": "./dist/index.js",
   "scripts": {

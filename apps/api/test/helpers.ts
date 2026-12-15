@@ -57,9 +57,7 @@ export async function seedLicense(
   status: 'active' | 'past_due' = 'active',
 ): Promise<{ licenseId: string; key: string }> {
   const created = await createLicense(env.LICENSES, plan);
-  if (status !== 'pending') {
-    await activateLicense(env.LICENSES, created.license.id, { status });
-  }
+  await activateLicense(env.LICENSES, created.license.id, { status });
   return { licenseId: created.license.id, key: created.key };
 }
 
