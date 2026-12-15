@@ -4,7 +4,6 @@
     "noEmit": true,
     "lib": ["ES2022"],
     "types": ["@cloudflare/workers-types"],
-    "baseUrl": ".",
     "paths": {
       "@migrasafe/engine": ["../../packages/engine/src/index.ts"]
     }
