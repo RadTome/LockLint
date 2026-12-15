@@ -1,0 +1,17 @@
+{
+  "name": "@migrasafe/cli",
+  "version": "0.1.0",
+  "description": "CI-friendly Postgres migration safety checker.",
+  "type": "module",
+  "bin": {
+    "migrasafe": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@migrasafe/engine": "*"
+  }
+}

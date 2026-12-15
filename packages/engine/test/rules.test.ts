@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeSql } from '@migrasafe/engine';
+import type { AnalyzeOptions } from '@migrasafe/engine';
+
+function ruleIds(sql: string, options: AnalyzeOptions = {}): string[] {
+  return analyzeSql(sql, options).findings.map((f) => f.ruleId);
+}
+
+describe('rule catalog coverage', () => {
+  const positive: Array<{ id: string; sql: string; options?: AnalyzeOptions }> = [
+    { id: 'MS001', sql: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;' },
+    { id: 'MS002', sql: 'ALTER TABLE sessions ADD COLUMN token uuid DEFAULT gen_random_uuid();' },
+    { id: 'MS003', sql: 'ALTER TABLE events ALTER COLUMN id TYPE bigint;' },
+    { id: 'MS004', sql: 'ALTER TABLE invoices ALTER COLUMN total SET NOT NULL;' },
+    { id: 'MS005', sql: 'CREATE INDEX idx_orders_customer ON orders (customer_id);' },
+    { id: 'MS006', sql: 'BEGIN; CREATE INDEX CONCURRENTLY idx_users_email ON users (email); COMMIT;' },
+    { id: 'MS007', sql: 'ALTER TABLE orders ADD CONSTRAINT fk FOREIGN KEY (customer_id) REFERENCES customers (id);' },
+    { id: 'MS008', sql: 'ALTER TABLE accounts ADD CONSTRAINT chk CHECK (balance >= 0);' },
+    { id: 'MS009', sql: 'ALTER TABLE users ADD CONSTRAINT uq UNIQUE (email);' },
+    { id: 'MS010', sql: 'DROP INDEX idx_orders_legacy;' },
+    { id: 'MS011', sql: 'ALTER TABLE users RENAME COLUMN email TO email_address;' },
+    { id: 'MS012', sql: 'ALTER TABLE users DROP COLUMN legacy_flag;' },
+    { id: 'MS013', sql: 'DROP TABLE old_events;' },
+    { id: 'MS014', sql: 'TRUNCATE audit_log;' },
+    { id: 'MS015', sql: 'VACUUM FULL users;' },
+    { id: 'MS016', sql: 'UPDATE users SET active = true WHERE active IS NULL;' },
+    { id: 'MS017', sql: 'DELETE FROM sessions;' },
+    { id: 'MS018', sql: 'REINDEX TABLE orders;' },
+    { id: 'MS019', sql: 'CREATE INDEX idx ON orders (customer_id);' },
+    { id: 'MS020', sql: 'BEGIN; ALTER TABLE orders ADD COLUMN note text NOT NULL; CREATE INDEX idx ON orders (note); COMMIT;' },
+    { id: 'MS021', sql: 'ALTER TABLE items ADD COLUMN total numeric GENERATED ALWAYS AS (price * qty) STORED;' },
+    { id: 'MS022', sql: 'ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk;' },
+    { id: 'MS023', sql: 'ALTER TABLE events SET TABLESPACE fast_ssd;' },
+    { id: 'MS024', sql: "ALTER TABLE users ADD COLUMN plan text NOT NULL DEFAULT 'free';" },
+    { id: 'MS025', sql: "ALTER TABLE events ATTACH PARTITION events_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');" },
+    { id: 'MS026', sql: 'CREATE EXTENSION pg_stat_statements;' },
+    { id: 'MS027', sql: 'CREATE UNIQUE INDEX users_email_key ON users (email);' },
+    { id: 'MS028', sql: 'ALTER TABLE orders DROP CONSTRAINT orders_customer_fk;' },
+    { id: 'MS029', sql: 'INSERT INTO user_stats SELECT user_id, count(*) FROM events GROUP BY user_id;' },
+    { id: 'MS030', sql: 'ALTER TABLE users ADD COLUMN bio text, ALTER COLUMN id TYPE bigint;' },
+  ];
+
+  it.each(positive)('$id triggers on a representative migration', ({ id, sql, options }) => {
+    expect(ruleIds(sql, options)).toContain(id);
+  });
+
+  it('has exactly 30 unique rules', () => {
+    expect(positive).toHaveLength(30);
+    expect(new Set(positive.map((p) => p.id)).size).toBe(30);
+  });
+});
+
+describe('safe patterns do not trigger their rule', () => {
+  const cases: Array<{ id: string; sql: string; options?: AnalyzeOptions }> = [
+    { id: 'MS001', sql: 'ALTER TABLE t ADD COLUMN x text;' },
+    { id: 'MS002', sql: 'ALTER TABLE t ADD COLUMN x timestamptz DEFAULT now();' },
+    { id: 'MS004', sql: 'ALTER TABLE t ALTER COLUMN x DROP NOT NULL;' },
+    { id: 'MS005', sql: 'CREATE INDEX CONCURRENTLY idx ON t (x);' },
+    { id: 'MS006', sql: 'CREATE INDEX CONCURRENTLY idx ON t (x);' },
+    { id: 'MS007', sql: 'ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES b (id) NOT VALID;' },
+    { id: 'MS008', sql: 'ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0) NOT VALID;' },
+    { id: 'MS009', sql: 'ALTER TABLE t ADD CONSTRAINT uq UNIQUE USING INDEX uq_idx;' },
+    { id: 'MS010', sql: 'DROP INDEX CONCURRENTLY idx;' },
+    { id: 'MS016', sql: 'UPDATE t SET x = 1 WHERE id < 100 LIMIT 10;' },
+    { id: 'MS017', sql: 'DELETE FROM sessions WHERE expired_at < now();' },
+    { id: 'MS018', sql: 'REINDEX TABLE CONCURRENTLY t;' },
+    { id: 'MS019', sql: "SET lock_timeout = '5s'; CREATE INDEX idx ON t (x);" },
+    { id: 'MS021', sql: 'ALTER TABLE t ADD COLUMN x text;' },
+    { id: 'MS024', sql: 'ALTER TABLE t ADD COLUMN x text DEFAULT \'free\';' },
+    { id: 'MS025', sql: 'ALTER TABLE t DETACH PARTITION p CONCURRENTLY;' },
+  ];
+
+  it.each(cases)('$id stays quiet for a safe variant', ({ id, sql, options }) => {
+    expect(ruleIds(sql, options)).not.toContain(id);
+  });
+});
+
+describe('severity and context', () => {
+  it('escalates slow operations on large tables', () => {
+    const medium = analyzeSql('CREATE INDEX idx ON t (x);');
+    const large = analyzeSql('CREATE INDEX idx ON t (x);', { tableSizeHint: 'large' });
+    const mediumFinding = medium.findings.find((f) => f.ruleId === 'MS005');
+    const largeFinding = large.findings.find((f) => f.ruleId === 'MS005');
+    expect(mediumFinding?.severity).toBe('high');
+    expect(largeFinding?.severity).toBe('critical');
+    expect(largeFinding?.message).toContain('large');
+  });
+
+  it('marks pre-11 NOT NULL DEFAULT columns as critical', () => {
+    const sql = "ALTER TABLE t ADD COLUMN x int NOT NULL DEFAULT 0;";
+    expect(analyzeSql(sql, { postgresVersion: 10 }).findings.find((f) => f.ruleId === 'MS024')?.severity).toBe('critical');
+    expect(analyzeSql(sql, { postgresVersion: 15 }).findings.find((f) => f.ruleId === 'MS024')?.severity).toBe('info');
+  });
+
+  it('flags CONCURRENTLY inside a transaction for DROP INDEX too', () => {
+    expect(ruleIds('BEGIN; DROP INDEX CONCURRENTLY idx; COMMIT;')).toContain('MS006');
+  });
+
+  it('generates a safe rewrite for the most dangerous findings', () => {
+    const report = analyzeSql('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+    const finding = report.findings.find((f) => f.ruleId === 'MS001');
+    expect(finding?.rewrite).toContain('ADD COLUMN plan text');
+    expect(finding?.rewrite).toContain('VALIDATE CONSTRAINT');
+    expect(finding?.lock?.level).toBe('ACCESS EXCLUSIVE');
+  });
+
+  it('attaches lock metadata to every lock-related finding', () => {
+    const report = analyzeSql('BEGIN; ALTER TABLE t ADD COLUMN x int NOT NULL; CREATE INDEX i ON t (x); COMMIT;');
+    const lockFindings = report.findings.filter((f) => ['MS001', 'MS005', 'MS020'].includes(f.ruleId));
+    expect(lockFindings.length).toBeGreaterThanOrEqual(3);
+    expect(lockFindings.every((f) => Boolean(f.lock?.level))).toBe(true);
+  });
+});

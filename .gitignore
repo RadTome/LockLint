@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.wrangler/
+.dev.vars
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
+apps/web/public/guides/
+apps/web/public/sitemap.xml
+apps/web/public/robots.txt
+apps/web/public/llms.txt

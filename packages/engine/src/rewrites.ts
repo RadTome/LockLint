@@ -1,0 +1,229 @@
+import type { Operation } from './types.js';
+import { codeOnly } from './operations.js';
+
+/**
+ * Generate safe, multi-step SQL for a finding. These are suggestions, never
+ * executed by MigraSafe, and they deliberately include comments where a step
+ * depends on application behavior we cannot see statically.
+ */
+
+function safeIdent(value: string | undefined, fallback = 'x'): string {
+  const base = (value ?? fallback).replace(/"/g, '').replace(/[^\w$]+/g, '_').replace(/^(\d)/, 't_$1');
+  return base.slice(0, 50) || fallback;
+}
+
+function tableOf(op: Operation): string {
+  return op.table ?? 'your_table';
+}
+
+function constraintName(op: Operation, suffix: string): string {
+  return op.constraintName ?? `${safeIdent(op.table, 'table')}_${safeIdent(op.column, 'col')}_${suffix}`;
+}
+
+function columnType(definition: string): string {
+  const code = codeOnly(definition);
+  const m = /^\s*([\s\S]+?)(?=\s+(?:not\s+null|null\b|default\b|check\b|references\b|primary\s+key\b|unique\b|constraint\b|generated\b|collate\b)|$)/i.exec(
+    code,
+  );
+  return (m?.[1] ?? 'text').trim() || 'text';
+}
+
+function withoutDefault(definition: string): string {
+  return definition
+    .replace(
+      /\s+default\s+[\s\S]*?(?=\s+(?:not\s+null|null\b|check\b|references\b|primary\s+key\b|unique\b|constraint\b|generated\b|collate\b)|$)/i,
+      '',
+    )
+    .trim();
+}
+
+function addConcurrently(sql: string): string {
+  if (/\bconcurrently\b/i.test(sql)) return sql;
+  return sql.replace(/^(\s*create\s+(?:unique\s+)?index)\s+/i, '$1 CONCURRENTLY ');
+}
+
+function columnsInParens(sql: string): string | undefined {
+  const m = /\(([\s\S]+?)\)/.exec(sql);
+  return m?.[1]?.trim();
+}
+
+function addConstraintBody(op: Operation): string {
+  return op.raw.replace(/^add\s+/i, '').trim();
+}
+
+function withConstraintName(op: Operation, suffix: string): { body: string; name: string } {
+  const name = constraintName(op, suffix);
+  let body = addConstraintBody(op);
+  if (!/^constraint\b/i.test(body)) body = `CONSTRAINT ${name} ${body}`;
+  return { body, name };
+}
+
+export interface RewriteOptions {
+  postgresVersion?: number;
+}
+
+export function buildRewrite(ruleId: string, op: Operation, options: RewriteOptions = {}): string | undefined {
+  const table = tableOf(op);
+  const column = op.column ?? 'column_name';
+  const pg = options.postgresVersion ?? 15;
+
+  switch (ruleId) {
+    case 'MS001': {
+      const type = columnType(op.raw.replace(/^add\s+column\s+(?:if\s+not\s+exists\s+)?(?:"[^"]+"|[\w$]+)\s+/i, ''));
+      return `-- 1. Add the column as nullable (metadata-only):
+ALTER TABLE ${table} ADD COLUMN ${column} ${type};
+
+-- 2. Backfill in batches (repeat until 0 rows):
+UPDATE ${table} SET ${column} = <value> WHERE ${column} IS NULL;
+
+-- 3. Prove NOT NULL with a validated CHECK, then set it:
+ALTER TABLE ${table} ADD CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn CHECK (${column} IS NOT NULL) NOT VALID;
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn;
+ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
+ALTER TABLE ${table} DROP CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn;`;
+    }
+    case 'MS002': {
+      const def = op.raw.replace(/^add\s+column\s+(?:if\s+not\s+exists\s+)?(?:"[^"]+"|[\w$]+)\s+/i, '');
+      const type = columnType(def);
+      const defaultExpr = op.details.defaultExpression ?? '<default>';
+      return `-- 1. Add the column without its volatile default:
+ALTER TABLE ${table} ADD COLUMN ${column} ${withoutDefault(def)};
+
+-- 2. Backfill in batches, then re-attach the default for new rows:
+UPDATE ${table} SET ${column} = ${defaultExpr} WHERE ${column} IS NULL;
+ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT ${defaultExpr};`;
+    }
+    case 'MS003': {
+      const newType = op.details.toType ?? 'new_type';
+      return `-- Expand/contract instead of rewriting the table in place:
+ALTER TABLE ${table} ADD COLUMN ${column}_new ${newType};
+
+-- Dual-write from the application, then backfill in batches:
+UPDATE ${table} SET ${column}_new = ${column} WHERE ${column}_new IS NULL;
+
+-- Switch reads, then swap names (brief metadata locks):
+ALTER TABLE ${table} RENAME COLUMN ${column} TO ${column}_old;
+ALTER TABLE ${table} RENAME COLUMN ${column}_new TO ${column};
+
+-- Drop ${column}_old after the application stops reading it.`;
+    }
+    case 'MS004': {
+      const name = `${safeIdent(table)}_${safeIdent(column)}_nn`;
+      return `ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${column} IS NOT NULL) NOT VALID;
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};
+
+-- Postgres 12+ turns this into a metadata-only change:
+ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
+ALTER TABLE ${table} DROP CONSTRAINT ${name};`;
+    }
+    case 'MS005':
+    case 'MS027': {
+      return `-- Run outside a transaction block:
+${addConcurrently(op.raw)}`;
+    }
+    case 'MS006': {
+      return `-- Remove the BEGIN/COMMIT wrapper (or disable the migration tool's transaction):
+${op.raw}`;
+    }
+    case 'MS007': {
+      const { body, name } = withConstraintName(op, 'fk');
+      const withNotValid = /\bnot\s+valid\b/i.test(body) ? body : `${body} NOT VALID`;
+      return `ALTER TABLE ${table} ADD ${withNotValid};
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};`;
+    }
+    case 'MS008': {
+      const { body, name } = withConstraintName(op, 'check');
+      const withNotValid = /\bnot\s+valid\b/i.test(body) ? body : `${body} NOT VALID`;
+      return `ALTER TABLE ${table} ADD ${withNotValid};
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};`;
+    }
+    case 'MS009': {
+      const cols = columnsInParens(op.raw) ?? column;
+      const name = constraintName(op, op.details.constraintType === 'primary_key' ? 'pk' : 'key');
+      const kind = op.details.constraintType === 'primary_key' ? 'PRIMARY KEY' : 'UNIQUE';
+      return `-- Run outside a transaction block:
+CREATE UNIQUE INDEX CONCURRENTLY ${name} ON ${table} (${cols});
+ALTER TABLE ${table} ADD CONSTRAINT ${name} ${kind} USING INDEX ${name};`;
+    }
+    case 'MS010':
+      return op.raw.replace(/^(\s*drop\s+index)\s+/i, '$1 CONCURRENTLY ');
+    case 'MS011':
+      return `-- Expand/contract:
+ALTER TABLE ${table} ADD COLUMN ${column}_new <type>;
+UPDATE ${table} SET ${column}_new = ${column} WHERE ${column}_new IS NULL; -- batched
+-- deploy code that dual-writes and reads the new column
+ALTER TABLE ${table} DROP COLUMN ${column};`;
+    case 'MS012':
+      return `-- Confirm no deployed code, view, or report references ${column}, and back up first:
+ALTER TABLE ${table} DROP COLUMN IF EXISTS ${column};`;
+    case 'MS013':
+      return `-- Back up first; this is irreversible:
+DROP TABLE IF EXISTS ${table};`;
+    case 'MS014':
+      return `-- Prefer a batched delete:
+DELETE FROM ${table} WHERE <condition>;`;
+    case 'MS015':
+      return '-- Use an online rewrite tool outside the migration, e.g. pg_repack, or schedule a maintenance window.';
+    case 'MS016':
+      return `-- Batch by primary key and repeat until 0 rows:
+WITH batch AS (
+  SELECT id FROM ${table} WHERE <predicate> ORDER BY id LIMIT 1000
+)
+UPDATE ${table} SET <columns> FROM batch WHERE ${table}.id = batch.id;`;
+    case 'MS017':
+      return `-- Add an explicit predicate (and review it twice):
+${op.raw} WHERE <condition>;`;
+    case 'MS018':
+      return op.raw.replace(
+        /^(\s*reindex(?:\s+\([^)]*\))?\s+(?:index|table|schema|database|system))\s+/i,
+        '$1 CONCURRENTLY ',
+      );
+    case 'MS019':
+      return `SET lock_timeout = '5s';
+SET statement_timeout = '0';`;
+    case 'MS020':
+      return `-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
+${op.raw}`;
+    case 'MS021':
+      return `ALTER TABLE ${table} ADD COLUMN ${column} <type>;
+-- Backfill in batches, then maintain the value with a trigger or application writes.
+-- Add the GENERATED clause only after the backfill if you still need it.`;
+    case 'MS022':
+      return `-- Run VALIDATE in its own migration and monitor duration:
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${op.constraintName ?? '<constraint>'};`;
+    case 'MS023':
+      return '-- Move data online with logical replication, or accept a maintenance window.';
+    case 'MS024':
+      if (pg < 11) {
+        return `-- Postgres ${pg} rewrites the table here. Use the expand/backfill/contract pattern:
+ALTER TABLE ${table} ADD COLUMN ${column} <type>;
+UPDATE ${table} SET ${column} = <default> WHERE ${column} IS NULL; -- batched
+ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT <default>;`;
+      }
+      return `SET lock_timeout = '5s';
+ALTER TABLE ${table} ADD COLUMN ${column} <type> NOT NULL DEFAULT <constant>;
+
+-- If the default was only for the backfill:
+ALTER TABLE ${table} ALTER COLUMN ${column} DROP DEFAULT;`;
+    case 'MS025':
+      if (op.details.detachPartition) {
+        return `-- Postgres 14+ supports detaching without blocking writes:
+ALTER TABLE ${table} DETACH PARTITION <partition> CONCURRENTLY;`;
+      }
+      return `-- Add a matching CHECK first so ATTACH can skip validation:
+ALTER TABLE <partition> ADD CONSTRAINT <partition>_bounds CHECK (<bound expression>);
+ALTER TABLE ${table} ATTACH PARTITION <partition> FOR VALUES <bounds>;`;
+    case 'MS026':
+      return 'CREATE EXTENSION IF NOT EXISTS <extension>; -- confirm managed-provider support first';
+    case 'MS028':
+      return `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${op.constraintName ?? '<constraint>'};`;
+    case 'MS029':
+      return `-- Do bulk copies outside the migration, or batch them:
+INSERT INTO <target> SELECT ... WHERE id BETWEEN <start> AND <end>;`;
+    case 'MS030':
+      return `-- Split each action into its own statement so locks are as short as possible:
+ALTER TABLE ${table} ${op.raw};`;
+    default:
+      return undefined;
+  }
+}

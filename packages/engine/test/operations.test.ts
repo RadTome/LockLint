@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { extractAllOperations, isVolatileDefault, parseSql, splitTopLevel } from '@migrasafe/engine';
+
+function ops(sql: string) {
+  return extractAllOperations(parseSql(sql));
+}
+
+describe('operation extraction', () => {
+  it('splits multiple ALTER TABLE actions', () => {
+    const result = ops('ALTER TABLE users ADD COLUMN a int, ADD COLUMN b text, DROP COLUMN c;');
+    expect(result).toHaveLength(3);
+    expect(result.every((o) => o.table === 'users')).toBe(true);
+    expect(result[0]?.details.actionCount).toBe(3);
+  });
+
+  it('splits only at top-level commas', () => {
+    expect(splitTopLevel('a numeric(10,2), b text, c check (x in (1,2))', ',')).toHaveLength(3);
+  });
+
+  it('detects NOT NULL and default metadata on added columns', () => {
+    const [op] = ops("ALTER TABLE t ADD COLUMN x text NOT NULL DEFAULT 'free';");
+    expect(op?.kind).toBe('add_column');
+    expect(op?.details.notNull).toBe(true);
+    expect(op?.details.hasDefault).toBe(true);
+    expect(op?.details.volatileDefault).toBe(false);
+  });
+
+  it('classifies volatile defaults', () => {
+    expect(isVolatileDefault('gen_random_uuid()')).toBe(true);
+    expect(isVolatileDefault('random()')).toBe(true);
+    expect(isVolatileDefault('nextval(\'seq\')')).toBe(true);
+    expect(isVolatileDefault('my_custom_fn()')).toBe(true);
+    expect(isVolatileDefault('now()')).toBe(false);
+    expect(isVolatileDefault('42')).toBe(false);
+    expect(isVolatileDefault("'now()'")).toBe(false);
+  });
+
+  it('reads foreign keys, CHECK constraints and NOT VALID', () => {
+    const [fk] = ops('ALTER TABLE orders ADD CONSTRAINT fk FOREIGN KEY (customer_id) REFERENCES customers (id);');
+    expect(fk?.kind).toBe('add_constraint');
+    expect(fk?.constraintName).toBe('fk');
+    expect(fk?.details.constraintType).toBe('foreign_key');
+    expect(fk?.details.notValid).toBe(false);
+    expect(fk?.details.referencingTable).toBe('customers');
+
+    const [check] = ops('ALTER TABLE t ADD CONSTRAINT c CHECK (x > 0) NOT VALID;');
+    expect(check?.details.constraintType).toBe('check');
+    expect(check?.details.notValid).toBe(true);
+  });
+
+  it('detects USING INDEX on unique constraints', () => {
+    const [op] = ops('ALTER TABLE t ADD CONSTRAINT uq UNIQUE USING INDEX uq_idx;');
+    expect(op?.details.usingIndex).toBe(true);
+  });
+
+  it('parses CREATE INDEX variants', () => {
+    const [plain] = ops('CREATE INDEX idx ON orders (customer_id);');
+    expect(plain?.details.concurrently).toBe(false);
+    expect(plain?.details.unique).toBe(false);
+    expect(plain?.table).toBe('orders');
+
+    const [concurrent] = ops('CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq ON users USING btree (email) WHERE active;');
+    expect(concurrent?.details.concurrently).toBe(true);
+    expect(concurrent?.details.unique).toBe(true);
+    expect(concurrent?.details.method).toBe('btree');
+    expect(concurrent?.details.partial).toBe(true);
+    expect(concurrent?.indexName).toBe('uq');
+  });
+
+  it('parses DML shape', () => {
+    expect(ops('UPDATE t SET x = 1;')[0]?.details.hasWhere).toBe(false);
+    expect(ops('UPDATE t SET x = 1 WHERE id = 1;')[0]?.details.hasWhere).toBe(true);
+    expect(ops('UPDATE t SET x = 1 WHERE id = 1 LIMIT 10;')[0]?.details.hasLimit).toBe(true);
+    expect(ops('INSERT INTO stats SELECT * FROM events;')[0]?.details.insertSelect).toBe(true);
+  });
+
+  it('parses maintenance and partition operations', () => {
+    expect(ops('VACUUM FULL t;')[0]?.details.vacuumFull).toBe(true);
+    expect(ops('CLUSTER t USING idx;')[0]?.details.cluster).toBe(true);
+    expect(ops('REINDEX TABLE CONCURRENTLY t;')[0]?.details.concurrently).toBe(true);
+    expect(ops('ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1);')[0]?.kind).toBe('attach_partition');
+    expect(ops('ALTER TABLE t DETACH PARTITION p CONCURRENTLY;')[0]?.details.detachConcurrently).toBe(true);
+    expect(ops('ALTER TABLE t SET TABLESPACE fast;')[0]?.details.setTablespace).toBe(true);
+  });
+
+  it('parses column type changes', () => {
+    const [op] = ops('ALTER TABLE events ALTER COLUMN id TYPE bigint USING id::bigint;');
+    expect(op?.kind).toBe('alter_type');
+    expect(op?.details.toType).toBe('bigint');
+    expect(op?.details.hasWhere).toBe(true);
+  });
+
+  it('extracts CREATE TABLE AS and extensions', () => {
+    expect(ops('CREATE TABLE stats AS SELECT * FROM events;')[0]?.details.createTableAs).toBe(true);
+    expect(ops('CREATE EXTENSION pg_stat_statements;')[0]?.kind).toBe('create_extension');
+  });
+
+  it('returns no operations for transaction control', () => {
+    expect(ops('BEGIN; COMMIT; SET lock_timeout = \'5s\';')).toEqual([]);
+  });
+});
