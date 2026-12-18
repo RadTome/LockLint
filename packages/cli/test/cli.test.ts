@@ -197,6 +197,32 @@ describe('locklint CLI', () => {
     expect(result.out).toContain('MS001');
   });
 
+  it('writes a rewritten migration with --fix-out', async () => {
+    const outPath = join(dir, 'fixed.sql');
+    const result = await run(['check', join(dir, 'danger.sql'), '--fix-out', outPath]);
+    expect(result.code).toBe(0);
+    const fixed = await readFile(outPath, 'utf8');
+    expect(fixed).toContain('LockLint-safe migration generated from');
+    expect(fixed).toContain('VALIDATE CONSTRAINT');
+    expect(fixed).not.toContain('ADD COLUMN plan text NOT NULL;');
+
+    const safePath = join(dir, 'fixed-safe.sql');
+    await run(['check', join(dir, 'safe.sql'), '--fix-out', safePath]);
+    expect(await readFile(safePath, 'utf8')).toContain('ALTER TABLE users ADD COLUMN bio text;');
+
+    expect((await run(['check', migrations, '--fix-out', outPath])).code).toBe(2);
+  });
+
+  it('applies rewrites only to the offending statement', async () => {
+    const file = join(dir, 'two.sql');
+    await writeFile(file, 'ALTER TABLE keep ADD COLUMN fine text;\nALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
+    const outPath = join(dir, 'two-fixed.sql');
+    await run(['check', file, '--fix-out', outPath]);
+    const fixed = await readFile(outPath, 'utf8');
+    expect(fixed).toContain('ALTER TABLE keep ADD COLUMN fine text;');
+    expect(fixed).toContain('VALIDATE CONSTRAINT');
+  });
+
   it('prints rewrites with --fix', async () => {
     const result = await run(['check', join(dir, 'danger.sql'), '--fix']);
     expect(result.out).toContain('VALIDATE CONSTRAINT');

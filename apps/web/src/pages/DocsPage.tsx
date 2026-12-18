@@ -167,6 +167,7 @@ const CLI_FLAGS: string[][] = [
   ['--baseline <file>', 'Suppress findings recorded in a baseline'],
   ['--write-baseline <file>', 'Record current findings and exit 0'],
   ['--fix', 'Print the generated safe rewrites'],
+  ['--fix-out <file>', 'Write the rewritten migration to a file (single input)'],
   ['--no-info', 'Hide informational findings'],
   ['--quiet', 'Only print the summary line'],
 ];

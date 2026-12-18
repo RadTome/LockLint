@@ -52,7 +52,15 @@ These mistakes survive code review because the SQL looks fine. LockLint models w
 - **squawk** is a fast Postgres migration linter. LockLint adds a browser workbench, generated multi-step rewrites, risk scoring, baselines and SARIF.
 - **Atlas** is a declarative schema management platform. LockLint is a check you can add to an existing pipeline without adopting a new migration system.
 
-All are good tools; the difference is the workflow.
+All are good tools; the difference is the workflow:
+
+| | LockLint | squawk | strong_migrations |
+| --- | --- | --- | --- |
+| Any SQL migration | ✅ | ✅ | Rails only |
+| Browser playground | ✅ | CLI | Rails task |
+| Generates the safe rewrite | ✅ | No | Guidance |
+
+The short version: LockLint is the one that hands you the fixed migration, not just the warning.
 
 ## Quick start
 
@@ -84,6 +92,7 @@ locklint check --changed-from origin/main          # only files changed since a 
 locklint check migration.sql --fail-on critical    # or never, high, medium, low, info
 locklint check migration.sql --pg 15 --size large  # Postgres version and table-size hint
 locklint check migration.sql --policy policy.json --fix
+locklint check migration.sql --fix-out safe.sql     # write the rewritten migration
 locklint check db/migrate --baseline .locklint-baseline.json
 locklint check db/migrate --write-baseline .locklint-baseline.json
 locklint check db/migrate --plugin ./acme-plugin.mjs   # custom rules

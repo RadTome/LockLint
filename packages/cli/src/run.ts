@@ -7,6 +7,7 @@ import {
   ENGINE_VERSION,
   formatMarkdown,
   formatSarif,
+  parseSql,
   RULES,
 } from '@locklint/engine';
 import type { AnalysisReport, PolicyConfig, PolicyRuleAction, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
@@ -52,6 +53,7 @@ Check options:
   --plugin <file.mjs>                   Load a custom rule plugin (repeatable)
   --no-info                             Hide informational findings
   --fix                                 Print suggested SQL rewrites
+  --fix-out <file.sql>                  Write the rewritten migration (single input)
   --quiet                               Only print the summary line
   -h, --help                            Show help
   -v, --version                         Show version
@@ -335,6 +337,41 @@ function notice(report: AnalysisReport): string {
 
 function github(report: AnalysisReport, file: string): string {
   return [...githubAnnotations(report, file), notice(report)].join('\n');
+}
+
+/**
+ * Replace each statement that has a generated rewrite with the safe SQL,
+ * leaving everything else (comments, formatting, safe statements) untouched.
+ */
+export function applyRewrites(
+  sql: string,
+  report: AnalysisReport,
+): { sql: string; applied: number; remaining: number } {
+  const statements = parseSql(sql);
+  const lines = sql.split(/\r?\n/);
+  const rewrites = new Map<number, { line: number; endLine: number; text: string }>();
+
+  for (const finding of report.findings) {
+    if (!finding.rewrite) continue;
+    const statement = statements.find((item) => item.index === finding.statementIndex);
+    if (!statement || rewrites.has(statement.index)) continue;
+    // First finding wins: the report is sorted by line, then severity.
+    rewrites.set(statement.index, {
+      line: statement.startLine,
+      endLine: statement.endLine,
+      text: finding.rewrite,
+    });
+  }
+
+  for (const rewrite of [...rewrites.values()].sort((a, b) => b.line - a.line)) {
+    lines.splice(rewrite.line - 1, rewrite.endLine - rewrite.line + 1, ...rewrite.text.split('\n'));
+  }
+
+  return {
+    sql: lines.join('\n'),
+    applied: rewrites.size,
+    remaining: report.findings.filter((finding) => !finding.rewrite).length,
+  };
 }
 
 function escapeHtml(value: string): string {
@@ -723,6 +760,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   let writeBaselineFile: string | undefined;
   let includeInfo = true;
   let fix = false;
+  let fixOut: string | undefined;
   let quiet = false;
   let changedFrom: string | undefined;
   const pluginPaths: string[] = [];
@@ -747,6 +785,12 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     if (arg === '--fix') {
       fix = true;
       i++;
+      continue;
+    }
+    const fixOutFlag = parseFlagValue(args, i, '--fix-out');
+    if (fixOutFlag) {
+      fixOut = fixOutFlag.value;
+      i = fixOutFlag.next;
       continue;
     }
     if (arg === '--quiet') {
@@ -950,6 +994,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   }
 
   const results: FileReport[] = [];
+  const sources = new Map<string, string>();
   for (const file of files) {
     let sql: string;
     try {
@@ -958,6 +1003,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       io.err(`Could not read ${file === '-' ? 'stdin' : file}.`);
       return 2;
     }
+    sources.set(file, sql);
     results.push({
       file,
       report: analyzeSql(sql, {
@@ -967,6 +1013,26 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
         plugins,
       }),
     });
+  }
+
+  if (fixOut) {
+    if (results.length !== 1) {
+      io.err('--fix-out needs exactly one migration file.');
+      return 2;
+    }
+    const { file, report } = results[0]!;
+    const fixed = applyRewrites(sources.get(file) ?? '', report);
+    const header = `-- LockLint-safe migration generated from ${file}\n-- ${fixed.applied} rewrite${fixed.applied === 1 ? '' : 's'} applied · review before applying.\n\n`;
+    try {
+      await write(fixOut, `${header}${fixed.sql}`);
+    } catch {
+      io.err(`Could not write ${fixOut}.`);
+      return 2;
+    }
+    io.out(
+      `Wrote ${fixOut} (${fixed.applied} rewrites applied, ${fixed.remaining} findings without an automatic fix).`,
+    );
+    return 0;
   }
 
   if (writeBaselineFile) {
