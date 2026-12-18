@@ -212,6 +212,71 @@ describe('locklint CLI', () => {
     expect(result.out).toMatch(/^FAIL · score \d+\/100 · \d+ findings$/);
   });
 
+  it('outputs JUnit XML and an HTML report', async () => {
+    const junit = await run(['check', join(dir, 'danger.sql'), '--format', 'junit']);
+    expect(junit.out).toContain('<testsuites>');
+    expect(junit.out).toContain('<failure');
+    expect(junit.out).toContain('MS001');
+
+    const html = await run(['check', join(dir, 'danger.sql'), '--format', 'html']);
+    expect(html.out).toContain('<!doctype html>');
+    expect(html.out).toContain('LockLint report');
+    expect(html.out).toContain('MS001');
+  });
+
+  it('checks only files changed since a ref', async () => {
+    const changed = await run(['check', '--changed-from', 'origin/main'], {
+      listChangedSql: async () => [join(dir, 'danger.sql')],
+    });
+    expect(changed.code).toBe(1);
+    expect(changed.out).toContain('MS001');
+
+    const empty = await run(['check', '--changed-from', 'origin/main'], { listChangedSql: async () => [] });
+    expect(empty.code).toBe(0);
+    expect(empty.out).toContain('No changed migration files');
+  });
+
+  it('merges extended configs and applies exclude and overrides', async () => {
+    const mono = join(dir, 'mono');
+    await mkdir(mono, { recursive: true });
+    await writeFile(join(mono, 'a.sql'), 'ALTER TABLE users ADD COLUMN bio text;\n');
+    await writeFile(join(mono, 'b.sql'), 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
+    await writeFile(join(mono, 'c.sql'), 'DROP TABLE old_events;\n');
+
+    const baseConfig = join(dir, 'org-policy.json');
+    const childConfig = join(dir, 'child.json');
+    await writeFile(baseConfig, JSON.stringify({ failOn: 'never', rules: { MS005: 'error' } }));
+    await writeFile(childConfig, JSON.stringify({ extends: './org-policy.json', exclude: ['**/a.sql'] }));
+
+    const filtered = await run(['check', mono, '--config', childConfig, '--format', 'json']);
+    const payload = JSON.parse(filtered.out) as { files: Array<{ file: string }> };
+    expect(payload.files).toHaveLength(2);
+    expect(payload.files.map((entry) => entry.file).join(' ')).not.toContain('a.sql');
+
+    const overrideConfig = join(dir, 'override.json');
+    await writeFile(
+      overrideConfig,
+      JSON.stringify({
+        failOn: 'critical',
+        overrides: [{ files: ['**/b.sql'], rules: { MS001: 'off' } }],
+      }),
+    );
+    const overridden = await run(['check', mono, '--config', overrideConfig, '--format', 'json']);
+    const overriddenPayload = JSON.parse(overridden.out) as {
+      files: Array<{ file: string; report: { findings: Array<{ ruleId: string }> } }>;
+    };
+    const bad = overriddenPayload.files.find((entry) => entry.file.includes('b.sql'));
+    expect(bad?.report.findings.map((finding) => finding.ruleId)).not.toContain('MS001');
+  });
+
+  it('lists rules as JSON', async () => {
+    const result = await run(['rules', '--format', 'json']);
+    const rules = JSON.parse(result.out) as Array<{ id: string; slug: string }>;
+    expect(rules).toHaveLength(RULES.length);
+    expect(rules[0]).toHaveProperty('id');
+    expect(rules[0]).toHaveProperty('slug');
+  });
+
   it('returns 2 for usage and IO errors', async () => {
     expect((await run(['check'])).code).toBe(2);
     expect((await run(['check', join(dir, 'missing.sql')])).code).toBe(2);

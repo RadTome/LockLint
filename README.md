@@ -5,10 +5,9 @@
 [![CI](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
-[![npm](https://img.shields.io/npm/v/locklint.svg)](https://www.npmjs.com/package/locklint)
 [![Postgres 12–18](https://img.shields.io/badge/postgres-12%E2%80%9318-336791.svg)](#)
 
-![LockLint](docs/banner.svg)
+![LockLint](docs/banner.svg?v=2)
 
 **[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Docs](https://radtome.github.io/LockLint/docs)**
 
@@ -79,8 +78,9 @@ Options:
 
 ```bash
 locklint check db/migrate                          # every .sql file in a directory
-locklint check migration.sql --format json         # or markdown, sarif, github
+locklint check migration.sql --format json         # or markdown, sarif, github, junit, html
 locklint check migration.sql --format sarif > locklint.sarif
+locklint check --changed-from origin/main          # only files changed since a ref
 locklint check migration.sql --fail-on critical    # or never, high, medium, low, info
 locklint check migration.sql --pg 15 --size large  # Postgres version and table-size hint
 locklint check migration.sql --policy policy.json --fix
@@ -89,7 +89,7 @@ locklint check db/migrate --write-baseline .locklint-baseline.json
 locklint explain MS005                            # rule docs in the terminal
 locklint init db/migrate                          # write .locklint.json
 cat migration.sql | locklint check -               # read from stdin
-locklint rules                                    # list every rule
+locklint rules --format json                       # machine-readable rule catalog
 ```
 
 Exit codes: `0` passed, `1` policy failure, `2` usage or IO error.
@@ -126,6 +126,18 @@ Drop a `.locklint.json` in the directory you run from (or pass `--config`). Gene
 ```
 
 A baseline acknowledges existing findings so you can adopt LockLint without fixing everything first. Regenerate it with `--write-baseline` after intentional changes.
+
+Config files can also `extends` a shared org policy, `exclude` paths, and apply per-path `overrides`:
+
+```json
+{
+  "extends": "./org-policy.json",
+  "exclude": ["db/legacy/**"],
+  "overrides": [{ "files": ["db/experimental/**"], "failOn": "critical" }]
+}
+```
+
+Ready-to-copy pipelines for GitHub, GitLab, Azure Pipelines, Bitbucket and Jenkins live in [`examples/ci/`](examples/ci/).
 
 Silence individual findings in SQL when a rule is a false positive:
 

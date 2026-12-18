@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Diff-aware checks (`--changed-from <ref>`), JUnit XML and HTML report formats, and `rules --format json`.
+- Config `extends` for shared org policy, `exclude` globs and per-path `overrides`, backed by a small glob matcher.
+- CI templates for GitHub, GitLab, Azure Pipelines, Bitbucket and Jenkins in `examples/ci/`.
+- npm provenance on releases (`--provenance`) and publishing of `@locklint/lsp`.
 - Inline suppression comments: `locklint:ignore`, `ignore-next-line` and `ignore-file` (with `all` or specific rule ids).
 - Baseline files (`--baseline`, `--write-baseline`) for adopting LockLint on existing repositories.
 - `.locklint.json` project config discovery (`--config`, `--no-config`) with an optional baseline path.

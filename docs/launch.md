@@ -9,7 +9,7 @@ Postgres people already are.
 - [ ] Replace placeholders: `REPO_URL`/`SITE_URL` (`apps/web/src/lib/site.ts`), badges and repo links (`README.md`), `repository` in every `package.json`, the `$id` in `locklint.schema.json`, and `RadToMe/LockLint@v1` in the docs.
 - [ ] Push the repo publicly. Add the GitHub description and topics: `postgres`, `postgresql`, `migration`, `database`, `devops`, `ci`, `linter`, `ddl`, `typescript`.
 - [ ] Enable Pages (Source: GitHub Actions) and let `deploy.yml` publish the playground. Replace the playground link in the README.
-- [ ] Publish the packages: `@locklint/engine` (needs the npm scope) and `locklint` (CLI). Set the `NPM_TOKEN` secret.
+- [ ] Publish the packages: `@locklint/engine` (needs the npm scope), `locklint` (CLI) and `@locklint/lsp`. Set the `NPM_TOKEN` secret. Re-add the npm badge to the README afterwards.
 - [ ] `git tag v1 && git push origin v1`, then create a GitHub release. Tick "Publish this Action to the GitHub Marketplace" (unique name required).
 - [ ] Sanity-check the demo on a phone-sized viewport and the README rendering.
 - [ ] Set a social preview image (GitHub requires PNG; export `docs/banner.svg` or take a playground screenshot).

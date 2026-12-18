@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFile as fsReadFile, readdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   analyzeSql,
   ENGINE_VERSION,
@@ -7,9 +8,10 @@ import {
   formatSarif,
   RULES,
 } from '@locklint/engine';
-import type { AnalysisReport, PolicyConfig, Severity, TableSizeHint } from '@locklint/engine';
+import type { AnalysisReport, PolicyConfig, PolicyRuleAction, Severity, TableSizeHint } from '@locklint/engine';
 import { parseBaseline, serializeBaseline, suppressionsFor, withFileEntries } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
+import { matchPattern } from './glob.js';
 
 export interface CliIO {
   out: (text: string) => void;
@@ -18,6 +20,8 @@ export interface CliIO {
   writeFile?: (path: string, text: string) => Promise<void>;
   /** Read a migration from stdin (file "-"). */
   readStdin?: () => Promise<string>;
+  /** List .sql files changed since a git ref (for --changed-from). */
+  listChangedSql?: (ref: string) => Promise<string[]>;
 }
 
 export const CLI_VERSION = '0.1.0';
@@ -32,10 +36,11 @@ Usage:
   locklint --help
 
 Check options:
-  --format <pretty|json|markdown|sarif|github>  Output format (default: pretty)
+  --format <pretty|json|markdown|sarif|github|junit|html>  Output format (default: pretty)
   --fail-on <severity|never>             Lowest severity that fails (default: high)
   --pg <9-18>                           Postgres major version (default: 15)
   --size <small|medium|large|huge>       Table size hint (default: medium)
+  --changed-from <git-ref>              Only check .sql files changed since a ref
   --config <file.json>                  Project config (default: .locklint.json if present)
   --no-config                           Ignore .locklint.json
   --policy <file.json>                  Policy overrides on top of the config
@@ -67,13 +72,28 @@ Examples:
 
 const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 const SIZES: TableSizeHint[] = ['small', 'medium', 'large', 'huge'];
-const FORMATS = ['pretty', 'json', 'markdown', 'sarif', 'github'] as const;
+const FORMATS = ['pretty', 'json', 'markdown', 'sarif', 'github', 'junit', 'html'] as const;
 type Format = (typeof FORMATS)[number];
 
 /** Policy plus CLI-only project settings, as stored in .locklint.json. */
+export interface PolicyOverride {
+  /** Glob patterns of files this override applies to. */
+  files: string[];
+  failOn?: PolicyConfig['failOn'];
+  rules?: Record<string, PolicyRuleAction>;
+  postgresVersion?: number;
+  tableSizeHint?: TableSizeHint;
+}
+
 export interface ProjectConfig extends PolicyConfig {
   /** Default baseline path for `check`. */
   baseline?: string;
+  /** Inherit from another config file, resolved relative to this one. */
+  extends?: string;
+  /** Glob patterns of migration paths to skip. */
+  exclude?: string[];
+  /** Per-path policy overrides, applied in order. */
+  overrides?: PolicyOverride[];
 }
 
 interface FileReport {
@@ -99,7 +119,57 @@ function parseConfig(text: string, source: string): ProjectConfig {
   if (raw.baseline !== undefined && typeof raw.baseline !== 'string') {
     throw new Error(`${source}: "baseline" must be a string path.`);
   }
+  if (raw.extends !== undefined && typeof raw.extends !== 'string') {
+    throw new Error(`${source}: "extends" must be a string path.`);
+  }
+  if (raw.exclude !== undefined && (!Array.isArray(raw.exclude) || raw.exclude.some((item) => typeof item !== 'string'))) {
+    throw new Error(`${source}: "exclude" must be an array of glob strings.`);
+  }
+  if (raw.overrides !== undefined) {
+    if (!Array.isArray(raw.overrides)) throw new Error(`${source}: "overrides" must be an array.`);
+    for (const [index, override] of raw.overrides.entries()) {
+      const files = (override as { files?: unknown } | null)?.files;
+      if (!Array.isArray(files) || files.length === 0 || files.some((item) => typeof item !== 'string')) {
+        throw new Error(`${source}: overrides[${index}].files must be a non-empty array of glob strings.`);
+      }
+    }
+  }
   return raw as ProjectConfig;
+}
+
+function mergeConfig(base: ProjectConfig, override: ProjectConfig): ProjectConfig {
+  return {
+    failOn: override.failOn ?? base.failOn,
+    postgresVersion: override.postgresVersion ?? base.postgresVersion,
+    tableSizeHint: override.tableSizeHint ?? base.tableSizeHint,
+    rules: { ...(base.rules ?? {}), ...(override.rules ?? {}) },
+    baseline: override.baseline ?? base.baseline,
+    exclude: [...(base.exclude ?? []), ...(override.exclude ?? [])],
+    overrides: [...(base.overrides ?? []), ...(override.overrides ?? [])],
+  };
+}
+
+/** Load a config file, following `extends` chains (relative to each file). */
+async function loadConfig(
+  path: string,
+  read: (path: string) => Promise<string>,
+  depth = 0,
+): Promise<ProjectConfig> {
+  if (depth > 5) throw new Error('Config "extends" chain is too deep (max 5).');
+  const config = parseConfig(await read(path), path);
+  if (!config.extends) return config;
+  const base = await loadConfig(join(dirname(path), config.extends), read, depth + 1);
+  return mergeConfig(base, config);
+}
+
+/** Effective policy for one file, after matching `overrides` in order. */
+function policyForFile(base: PolicyConfig, overrides: PolicyOverride[] | undefined, file: string): PolicyConfig {
+  let policy = base;
+  for (const override of overrides ?? []) {
+    if (!override.files.some((pattern) => matchPattern(file, pattern))) continue;
+    policy = mergePolicy(policy, override);
+  }
+  return policy;
 }
 
 function mergePolicy(base: PolicyConfig, override: PolicyConfig): PolicyConfig {
@@ -155,6 +225,14 @@ async function expandInputs(inputs: string[]): Promise<string[]> {
     else files.push(input);
   }
   return [...new Set(files)];
+}
+
+/** .sql files changed since a git ref (three-dot diff against the merge base). */
+async function listChangedSql(ref: string): Promise<string[]> {
+  const output = execFileSync('git', ['diff', '--name-only', '--diff-filter=AM', `${ref}...HEAD`, '--', '*.sql'], {
+    encoding: 'utf8',
+  });
+  return output.split(/\r?\n/).filter(Boolean);
 }
 
 function pretty(report: AnalysisReport, fix: boolean): string {
@@ -216,6 +294,103 @@ function notice(report: AnalysisReport): string {
 
 function github(report: AnalysisReport, file: string): string {
   return [...githubAnnotations(report, file), notice(report)].join('\n');
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeXml(value: string): string {
+  return escapeHtml(value).replace(/'/g, '&apos;');
+}
+
+/** JUnit XML for CI dashboards (GitLab, Jenkins, Azure DevOps). */
+function junit(results: FileReport[]): string {
+  const suites = results.map(({ file, report }) => {
+    const cases = report.findings.map((finding) => {
+      const details = [
+        finding.message,
+        finding.lock ? `Lock: ${finding.lock.level} (${finding.lock.duration})` : '',
+        finding.suggestion ? `Fix: ${finding.suggestion}` : '',
+        finding.rewrite ?? '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return `    <testcase classname="${escapeXml(file)}" name="${escapeXml(`${finding.ruleId} ${finding.title}`)}"><failure message="${escapeXml(finding.message)}" type="${finding.severity}">${escapeXml(details)}</failure></testcase>`;
+    });
+    if (cases.length === 0) cases.push(`    <testcase classname="${escapeXml(file)}" name="no findings" />`);
+    return `  <testsuite name="${escapeXml(file)}" tests="${cases.length}" failures="${report.findings.length}">\n${cases.join('\n')}\n  </testsuite>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n${suites.join('\n')}\n</testsuites>`;
+}
+
+const SEVERITY_COLOR: Record<Severity, string> = {
+  critical: '#ff7a7a',
+  high: '#ffb066',
+  medium: '#ffd85e',
+  low: '#7cc7ff',
+  info: '#9aa5b4',
+};
+
+/** Single-file HTML report for build artifacts and sharing. */
+function htmlReport(results: FileReport[]): string {
+  const total = results.reduce((sum, { report }) => sum + report.findings.length, 0);
+  const sections = results
+    .map(({ file, report }) => {
+      const findings = report.findings
+        .map((finding) => {
+          const lock = finding.lock
+            ? `<p class="muted">Lock: ${escapeHtml(finding.lock.level)} (${escapeHtml(finding.lock.duration)})</p>`
+            : '';
+          const rewrite = finding.rewrite ? `<pre>${escapeHtml(finding.rewrite)}</pre>` : '';
+          const suggestion = finding.suggestion
+            ? `<p class="muted">Fix: ${escapeHtml(finding.suggestion)}</p>`
+            : '';
+          return `<article class="finding" style="--sev:${SEVERITY_COLOR[finding.severity]}">
+  <header><span class="sev">${finding.severity}</span> <strong>${escapeHtml(finding.ruleId)}</strong> <span class="muted">line ${finding.line}${finding.table ? ` · ${escapeHtml(finding.table)}` : ''}</span></header>
+  <p>${escapeHtml(finding.message)}</p>
+  ${lock}
+  ${suggestion}
+  ${rewrite}
+</article>`;
+        })
+        .join('');
+      return `<section><h2>${escapeHtml(file)} <span class="muted">score ${report.summary.score}/100 (${report.summary.grade}) · ${report.findings.length} findings</span></h2>${findings || '<p class="muted">No findings.</p>'}</section>`;
+    })
+    .join('\n');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LockLint report</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#07080a;color:#e9edf2;font:15px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:880px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}
+h2{font-size:16px;margin:32px 0 10px}
+.muted{color:#98a3b2;font-weight:400}
+.finding{border:1px solid #222933;border-left:3px solid var(--sev);border-radius:10px;background:#0d1014;padding:12px 14px;margin:10px 0}
+.finding header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sev{color:var(--sev);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.finding p{margin:6px 0 0;font-size:13px}
+pre{overflow:auto;background:#0a0c0f;border:1px solid #222933;border-radius:8px;padding:10px;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;color:#d7dee7}
+</style>
+</head>
+<body>
+<main>
+<h1>LockLint report</h1>
+<p class="muted">${results.length} file${results.length === 1 ? '' : 's'} · ${total} finding${total === 1 ? '' : 's'}</p>
+${sections}
+</main>
+</body>
+</html>`;
 }
 
 function printReports(results: FileReport[], format: Format, fix: boolean, io: CliIO): void {
@@ -286,6 +461,16 @@ function printReports(results: FileReport[], format: Format, fix: boolean, io: C
     return;
   }
 
+  if (format === 'junit') {
+    io.out(junit(results));
+    return;
+  }
+
+  if (format === 'html') {
+    io.out(htmlReport(results));
+    return;
+  }
+
   io.out(
     results
       .map(({ file, report }) => (single ? pretty(report, fix) : `── ${file} ──\n${pretty(report, fix)}`))
@@ -317,6 +502,16 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     return 0;
   }
   if (argv[0] === 'rules') {
+    const formatIndex = argv.indexOf('--format');
+    const rulesFormat = formatIndex === -1 ? 'text' : argv[formatIndex + 1];
+    if (rulesFormat === 'json') {
+      io.out(JSON.stringify(RULES, null, 2));
+      return 0;
+    }
+    if (rulesFormat !== 'text') {
+      io.err(`Invalid rules format: ${rulesFormat}. Use text or json.`);
+      return 2;
+    }
     for (const rule of RULES) {
       io.out(`${rule.id}  ${rule.severity.padEnd(8)}  ${rule.title}`);
     }
@@ -401,6 +596,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   let includeInfo = true;
   let fix = false;
   let quiet = false;
+  let changedFrom: string | undefined;
 
   for (let i = 0; i < args.length; ) {
     const arg = args[i]!;
@@ -470,6 +666,12 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       i = sizeFlag.next;
       continue;
     }
+    const changedFlag = parseFlagValue(args, i, '--changed-from');
+    if (changedFlag) {
+      changedFrom = changedFlag.value;
+      i = changedFlag.next;
+      continue;
+    }
     const configFlag = parseFlagValue(args, i, '--config');
     if (configFlag) {
       configFile = configFlag.value;
@@ -498,20 +700,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     return 2;
   }
 
-  if (inputs.length === 0) {
+  if (inputs.length === 0 && !changedFrom) {
     io.err('Missing migration file. Usage: locklint check <file.sql | directory> [...]');
-    return 2;
-  }
-
-  let files: string[];
-  try {
-    files = await expandInputs(inputs);
-  } catch (error) {
-    io.err((error as Error).message);
-    return 2;
-  }
-  if (files.length === 0) {
-    io.err('No .sql migration files found.');
     return 2;
   }
 
@@ -527,7 +717,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       }
     } else {
       try {
-        config = parseConfig(text, path);
+        config = await loadConfig(path, read);
       } catch (error) {
         io.err((error as Error).message);
         return 2;
@@ -558,6 +748,44 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   if (failOn) policy.failOn = failOn;
   if (pg) policy.postgresVersion = pg;
   if (size) policy.tableSizeHint = size;
+
+  let files: string[];
+  if (changedFrom) {
+    let changed: string[];
+    try {
+      changed = await (io.listChangedSql ?? listChangedSql)(changedFrom);
+    } catch (error) {
+      io.err(`Could not list changed files: ${(error as Error).message}`);
+      return 2;
+    }
+    const prefixes = inputs.map((input) => input.replace(/\\/g, '/').replace(/\/$/, ''));
+    files = changed.filter((file) => {
+      if (prefixes.length === 0) return true;
+      const target = file.replace(/\\/g, '/');
+      return prefixes.some((prefix) => target === prefix || target.startsWith(`${prefix}/`));
+    });
+  } else {
+    try {
+      files = await expandInputs(inputs);
+    } catch (error) {
+      io.err((error as Error).message);
+      return 2;
+    }
+  }
+
+  const excluded = config.exclude ?? [];
+  if (excluded.length > 0) {
+    files = files.filter((file) => !excluded.some((pattern) => matchPattern(file, pattern)));
+  }
+
+  if (files.length === 0) {
+    if (changedFrom) {
+      io.out('No changed migration files.');
+      return 0;
+    }
+    io.err('No .sql migration files found.');
+    return 2;
+  }
 
   const baselinePath = writeBaselineFile ?? baselineFile ?? config.baseline;
   let baseline: BaselineFile = { version: 1, files: {} };
@@ -590,7 +818,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     results.push({
       file,
       report: analyzeSql(sql, {
-        policy,
+        policy: policyForFile(policy, config.overrides, file),
         includeInfo,
         suppress: writeBaselineFile || !baselinePath ? [] : suppressionsFor(baseline, file),
       }),

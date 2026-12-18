@@ -1,0 +1,18 @@
+// Jenkins declarative pipeline
+// Docs: https://github.com/RadToMe/LockLint
+pipeline {
+  agent any
+  stages {
+    stage('Migration safety') {
+      when { changeset 'db/migrate/**' }
+      steps {
+        sh 'npx --yes locklint check db/migrate --format junit --fail-on high > locklint.xml'
+      }
+      post {
+        always {
+          junit 'locklint.xml'
+        }
+      }
+    }
+  }
+}

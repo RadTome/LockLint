@@ -35,6 +35,38 @@
     "baseline": {
       "description": "Baseline file with acknowledged findings, used by `locklint check` when present.",
       "type": "string"
+    },
+    "extends": {
+      "description": "Another config file to inherit from, resolved relative to this file.",
+      "type": "string"
+    },
+    "exclude": {
+      "description": "Glob patterns of migration paths to skip (`*`, `**` and `?` are supported).",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "overrides": {
+      "description": "Per-path policy overrides, applied in order after the top-level policy.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["files"],
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          },
+          "failOn": { "enum": ["critical", "high", "medium", "low", "info", "never"] },
+          "postgresVersion": { "type": "integer", "minimum": 9, "maximum": 18 },
+          "tableSizeHint": { "enum": ["small", "medium", "large", "huge"] },
+          "rules": {
+            "type": "object",
+            "propertyNames": { "pattern": "^MS\\d{3}$" },
+            "additionalProperties": { "enum": ["off", "warn", "error"] }
+          }
+        }
+      }
     }
   }
 }

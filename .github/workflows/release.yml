@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   publish:
@@ -21,10 +22,16 @@ jobs:
       - run: npm ci
       - run: npm run verify
       - name: Pin the engine dependency to this version
-        run: npm pkg set "dependencies.@locklint/engine=$(node -p "require('./packages/engine/package.json').version")" --workspace locklint
-      - run: npm publish --workspace @locklint/engine
+        run: |
+          version=$(node -p "require('./packages/engine/package.json').version")
+          npm pkg set "dependencies.@locklint/engine=$version" --workspace locklint
+          npm pkg set "dependencies.@locklint/engine=$version" --workspace @locklint/lsp
+      - run: npm publish --provenance --workspace @locklint/engine
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: npm publish --workspace locklint
+      - run: npm publish --provenance --workspace @locklint/lsp
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm publish --provenance --workspace locklint
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

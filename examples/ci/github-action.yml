@@ -1,0 +1,28 @@
+# GitHub Actions
+# Docs: https://github.com/RadToMe/LockLint
+name: Migration safety
+on:
+  pull_request:
+    paths: ['db/**/*.sql']
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  locklint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: RadToMe/LockLint@v1
+        with:
+          path: 'db/migrate/*.sql'
+          fail-on: high
+          format: sarif
+          output: locklint.sarif
+          comment: true
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: locklint.sarif

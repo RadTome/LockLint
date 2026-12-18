@@ -1,0 +1,12 @@
+# GitLab CI
+# Docs: https://github.com/RadToMe/LockLint
+migration-safety:
+  image: node:22
+  rules:
+    - changes: ['db/migrate/**/*.sql']
+  script:
+    - npx --yes locklint check db/migrate --format junit --fail-on high > locklint.xml
+  artifacts:
+    when: always
+    reports:
+      junit: locklint.xml

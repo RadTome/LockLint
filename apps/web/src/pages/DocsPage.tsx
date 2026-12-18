@@ -136,14 +136,15 @@ const CLI_COMMANDS: string[][] = [
   ['check <file | dir | ->', 'Analyze one or more migrations; "-" reads stdin.'],
   ['explain <RULE_ID>', 'Print a rule: why it matters, the lock, and safe SQL.'],
   ['init [directory]', 'Write a starter .locklint.json (--force to overwrite).'],
-  ['rules', 'List every rule with its severity.'],
+  ['rules', 'List every rule with its severity (--format json for the catalog).'],
 ];
 
 const CLI_FLAGS: string[][] = [
-  ['--format <fmt>', 'pretty (default), json, markdown, sarif, github'],
+  ['--format <fmt>', 'pretty (default), json, markdown, sarif, github, junit, html'],
   ['--fail-on <sev>', 'critical, high (default), medium, low, info, never'],
   ['--pg <9-18>', 'Postgres major version for version-specific rules'],
   ['--size <hint>', 'small, medium (default), large, huge'],
+  ['--changed-from <ref>', 'Only check .sql files changed since a git ref'],
   ['--config <file>', 'Project config (default: .locklint.json)'],
   ['--no-config', 'Ignore .locklint.json'],
   ['--policy <file>', 'Policy overrides on top of the config'],
@@ -171,6 +172,9 @@ const CONFIG_KEYS: string[][] = [
   ['tableSizeHint', 'small · medium · large · huge (default medium)'],
   ['rules', 'Per-rule off · warn · error, e.g. { "MS024": "off" }'],
   ['baseline', 'Baseline file used by check when present'],
+  ['extends', 'Inherit from another config (org-wide policy)'],
+  ['exclude', 'Glob patterns to skip, e.g. ["db/legacy/**"]'],
+  ['overrides', 'Per-path policy, e.g. [{ "files": ["db/legacy/**"], "rules": { "MS012": "warn" } }]'],
 ];
 
 const FAQS: Array<[string, string]> = [

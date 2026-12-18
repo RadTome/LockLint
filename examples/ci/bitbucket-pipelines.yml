@@ -1,0 +1,10 @@
+# Bitbucket Pipelines
+# Docs: https://github.com/RadToMe/LockLint
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Migration safety
+          image: node:22
+          script:
+            - npx --yes locklint check db/migrate --format pretty --fail-on high

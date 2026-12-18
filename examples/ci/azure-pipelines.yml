@@ -1,0 +1,22 @@
+# Azure Pipelines
+# Docs: https://github.com/RadToMe/LockLint
+trigger:
+  paths:
+    include:
+      - db/migrate/*
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '22.x'
+  - script: npx --yes locklint check db/migrate --format junit --fail-on high > locklint.xml
+    displayName: LockLint migration safety
+    continueOnError: true
+  - task: PublishTestResults@2
+    condition: always()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: locklint.xml
