@@ -33,7 +33,7 @@ export function Logo({ className = '' }: { className?: string }) {
         />
       </svg>
       <span className="text-[17px] font-bold tracking-tight text-fg">
-        Migra<span className="text-accent">Safe</span>
+        Lock<span className="text-accent">Lint</span>
       </span>
     </Link>
   );

@@ -107,6 +107,7 @@ try {
   check(homeHtml.includes('name="description"'), 'home has meta description');
   check(homeHtml.includes('rel="canonical"'), 'home has canonical');
   check(homeHtml.includes('id="root"'), 'home has app root');
+  check(!/MigraSafe/i.test(homeHtml), 'home has no stale brand text');
 
   const assetDir = join(DIST, 'assets');
   const jsAssets = (await readdir(assetDir)).filter((file) => file.endsWith('.js'));
@@ -172,6 +173,7 @@ try {
     check(!/<script[^>]+src=/.test(html), `guide needs no JS: ${path}`);
     check(!/<link[^>]+rel="stylesheet"/.test(html), `guide has no external CSS: ${path}`);
     check(html.length > 4000, `guide is substantial: ${path}`, String(html.length));
+    check(!/MigraSafe/i.test(html), `guide has no stale brand text: ${path}`);
 
     if (title) {
       check(!titles.has(title), `guide title is unique: ${title}`, titles.get(title));

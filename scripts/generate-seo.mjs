@@ -149,7 +149,7 @@ ${faqLd ? jsonLd(faqLd) : ''}
 <body>
 <header class="site"><div class="wrap"><a class="brand" href="/">
 <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4.5 25.5 8v7.2c0 5.7-3.9 10.1-9.5 11.8-5.6-1.7-9.5-6.1-9.5-11.8V8L16 4.5Z" fill="none" stroke="#c8f56a" stroke-width="1.7" stroke-linejoin="round"/><ellipse cx="16" cy="11.5" rx="4.6" ry="1.8" fill="none" stroke="#c8f56a" stroke-width="1.5"/><path d="M11.4 11.5v5.2c0 1 2.1 1.8 4.6 1.8s4.6-.8 4.6-1.8v-5.2" fill="none" stroke="#c8f56a" stroke-width="1.5"/></svg>
-Migra<b>Safe</b></a>
+Lock<b>Lint</b></a>
 <nav><a href="/analyzer">Analyzer</a><a href="/rules">Rules</a><a href="/docs">Docs</a></nav>
 </div></header>
 <main class="wrap">
