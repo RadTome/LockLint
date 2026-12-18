@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Coverage-gated test suite (v8 provider with enforced thresholds), seeded fuzz/robustness tests for the engine, and unit tests for baselines, the lock model, prerendering and web components.
 - Custom rule plugins (`--plugin`, `plugins` config key) with failure isolation, and LSP quick fixes that apply safe rewrites.
 - VS Code extension wrapper in `editors/vscode`.
 - SBOM generation (`npm run sbom`, CycloneDX) uploaded with releases.

@@ -10,7 +10,15 @@
     "url": "https://github.com/RadToMe/LockLint.git"
   },
   "homepage": "https://radtome.github.io/LockLint",
-  "keywords": ["postgres", "postgresql", "migrations", "linter", "database", "devops", "ci"],
+  "keywords": [
+    "postgres",
+    "postgresql",
+    "migrations",
+    "linter",
+    "database",
+    "devops",
+    "ci"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -30,16 +38,18 @@
     "prerender": "node scripts/prerender.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "typecheck": "npm run build:engine && npm run typecheck --workspaces --if-present",
     "e2e": "node scripts/e2e-smoke.mjs",
     "sbom": "npm sbom --sbom-format=cyclonedx > sbom.cdx.json",
-    "verify": "npm test && npm run typecheck && npm run build && npm run e2e"
+    "verify": "npm run test:coverage && npm run typecheck && npm run build && npm run e2e"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^31.3.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

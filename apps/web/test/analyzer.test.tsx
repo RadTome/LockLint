@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AnalyzerPage } from '../src/pages/AnalyzerPage';
 
@@ -55,6 +55,23 @@ describe('analyzer workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /Share report/ }));
     const input = await screen.findByLabelText('Shareable report URL');
     expect((input as HTMLInputElement).value).toContain('/analyzer#s=');
+  });
+
+  it('loads an uploaded SQL file and rejects oversized ones', async () => {
+    renderAnalyzer();
+    const file = new File(['ALTER TABLE users ADD COLUMN plan text NOT NULL;'], 'migration.sql', {
+      type: 'text/plain',
+    });
+    fireEvent.change(screen.getByLabelText('Upload a migration file'), { target: { files: [file] } });
+    await waitFor(() =>
+      expect(screen.getByLabelText('Migration SQL')).toHaveValue(
+        'ALTER TABLE users ADD COLUMN plan text NOT NULL;',
+      ),
+    );
+
+    const huge = new File(['x'.repeat(101 * 1024)], 'huge.sql', { type: 'text/plain' });
+    fireEvent.change(screen.getByLabelText('Upload a migration file'), { target: { files: [huge] } });
+    expect(await screen.findByText(/larger than the 100 KB limit/)).toBeInTheDocument();
   });
 
   it('filters findings by severity', () => {

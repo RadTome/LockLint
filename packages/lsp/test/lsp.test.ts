@@ -97,6 +97,19 @@ describe('LSP server', () => {
     expect(ms001?.edit.changes['file:///fix.sql']?.[0]?.newText).toContain('ALTER TABLE users ADD COLUMN plan text;');
   });
 
+  it('ignores incomplete change notifications and answers protocol requests', () => {
+    const server = new LockLintServer();
+    expect(
+      server.handle({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: 'file:///x.sql' } } }),
+    ).toEqual([]);
+
+    const [shutdown] = server.handle({ jsonrpc: '2.0', id: 9, method: 'shutdown' });
+    expect(shutdown?.result).toBeNull();
+
+    const [noRange] = server.handle({ jsonrpc: '2.0', id: 10, method: 'textDocument/codeAction', params: {} });
+    expect(noRange?.result).toEqual([]);
+  });
+
   it('rejects unknown requests and honors exit', () => {
     const server = new LockLintServer();
     const [error] = server.handle({ jsonrpc: '2.0', id: 2, method: 'workspace/whatever' });

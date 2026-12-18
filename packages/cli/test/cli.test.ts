@@ -231,9 +231,40 @@ describe('locklint CLI', () => {
     expect(changed.code).toBe(1);
     expect(changed.out).toContain('MS001');
 
+    const scoped = await run(['check', migrations, '--changed-from', 'origin/main', '--format', 'json'], {
+      listChangedSql: async () => [
+        join(migrations, '001_ok.sql'),
+        join(migrations, '002_bad.sql'),
+        join(dir, 'danger.sql'),
+      ],
+    });
+    const scopedPayload = JSON.parse(scoped.out) as { files: Array<{ file: string }> };
+    expect(scopedPayload.files).toHaveLength(2);
+    expect(scopedPayload.files.map((entry) => entry.file).join(' ')).not.toContain('danger.sql');
+
     const empty = await run(['check', '--changed-from', 'origin/main'], { listChangedSql: async () => [] });
     expect(empty.code).toBe(0);
     expect(empty.out).toContain('No changed migration files');
+  });
+
+  it('rejects malformed configs, baselines and plugins', async () => {
+    const badConfig = join(dir, 'bad-config.json');
+    await writeFile(badConfig, 'not json');
+    expect((await run(['check', join(dir, 'safe.sql'), '--config', badConfig])).code).toBe(2);
+
+    const cycleA = join(dir, 'cycle-a.json');
+    const cycleB = join(dir, 'cycle-b.json');
+    await writeFile(cycleA, JSON.stringify({ extends: './cycle-b.json' }));
+    await writeFile(cycleB, JSON.stringify({ extends: './cycle-a.json' }));
+    expect((await run(['check', join(dir, 'safe.sql'), '--config', cycleA])).code).toBe(2);
+
+    const badBaseline = join(dir, 'bad-baseline.json');
+    await writeFile(badBaseline, '[]');
+    expect((await run(['check', join(dir, 'safe.sql'), '--baseline', badBaseline])).code).toBe(2);
+
+    const badPlugin = join(dir, 'bad-plugin.mjs');
+    await writeFile(badPlugin, 'export default { id: "X" };');
+    expect((await run(['check', join(dir, 'safe.sql'), '--plugin', badPlugin])).code).toBe(2);
   });
 
   it('merges extended configs and applies exclude and overrides', async () => {

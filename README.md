@@ -240,7 +240,8 @@ See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`
 ```bash
 npm install
 npm run dev        # playground at http://localhost:5173
-npm test           # engine, CLI and web tests
+npm test           # engine, CLI, LSP and web tests
+npm run test:coverage  # the same, with the coverage gate enforced
 npm run typecheck  # all workspaces
 npm run build      # engine → SEO → web → CLI
 npm run e2e        # checks the served production build
