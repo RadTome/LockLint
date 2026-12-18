@@ -1,0 +1,19 @@
+name: LockLint CodeQL config
+
+# Replace the default suite with the deeper security-extended queries.
+disable-default-queries: true
+queries:
+  - uses: security-extended
+
+# Analyze source only; generated guides and build output are noise.
+paths:
+  - packages
+  - apps
+  - scripts
+
+paths-ignore:
+  - '**/dist'
+  - '**/node_modules'
+  - apps/web/public/guides
+  - '**/*.test.ts'
+  - '**/*.test.tsx'

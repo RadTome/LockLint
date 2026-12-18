@@ -3,6 +3,7 @@
 **Catch the Postgres migration that will lock production before it merges.**
 
 [![CI](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/locklint.svg)](https://www.npmjs.com/package/locklint)
 [![Postgres 12–18](https://img.shields.io/badge/postgres-12%E2%80%9318-336791.svg)](#)
