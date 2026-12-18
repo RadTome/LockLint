@@ -40,6 +40,14 @@ inputs:
     required: false
     default: 'false'
 
+outputs:
+  exit-code:
+    description: '0 when the migration policy passed, 1 when it failed.'
+    value: ${{ steps.check.outputs.exit-code }}
+  report:
+    description: 'Path of the written report file (empty unless output is set).'
+    value: ${{ steps.check.outputs.report }}
+
 runs:
   using: 'composite'
   steps:
@@ -57,6 +65,7 @@ runs:
         npm run build:cli
 
     - name: Check migrations
+      id: check
       shell: bash
       env:
         INPUT_PATH: ${{ inputs.path }}
@@ -100,7 +109,13 @@ runs:
 
         if [ "$INPUT_COMMENT" = "true" ]; then
           node "$cli" "${args[@]}" --format markdown > "$RUNNER_TEMP/locklint-comment.md" || true
+          if [ -f "$RUNNER_TEMP/locklint-comment.md" ]; then
+            cat "$RUNNER_TEMP/locklint-comment.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
         fi
+
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+        echo "report=$INPUT_OUTPUT" >> "$GITHUB_OUTPUT"
 
         exit $status
 

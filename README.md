@@ -88,6 +88,7 @@ locklint check db/migrate --baseline .locklint-baseline.json
 locklint check db/migrate --write-baseline .locklint-baseline.json
 locklint check db/migrate --plugin ./acme-plugin.mjs   # custom rules
 locklint explain MS005                            # rule docs in the terminal
+locklint doctor db/migrate                         # diagnose the local setup
 locklint init db/migrate                          # write .locklint.json
 cat migration.sql | locklint check -               # read from stdin
 locklint rules --format json                       # machine-readable rule catalog
@@ -193,6 +194,8 @@ The Action lives at the repository root, so any repository can consume it once t
 ```
 
 Tag a release with `git tag v1 && git push origin v1` (move the `v1` tag on every compatible release). A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs.
+
+The Action exposes `exit-code` and `report` outputs, and appends the Markdown report to the job summary when `comment: true`.
 
 > **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. Keep those steps in a separate `pull_request_target` workflow if you need them on fork PRs, or run the Action for log annotations only.
 

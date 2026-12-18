@@ -150,6 +150,7 @@ const CLI_COMMANDS: string[][] = [
   ['check <file | dir | ->', 'Analyze one or more migrations; "-" reads stdin.'],
   ['explain <RULE_ID>', 'Print a rule: why it matters, the lock, and safe SQL.'],
   ['init [directory]', 'Write a starter .locklint.json (--force to overwrite).'],
+  ['doctor [directory]', 'Check Node, config, baseline, plugins, git and migration files.'],
   ['rules', 'List every rule with its severity (--format json for the catalog).'],
 ];
 

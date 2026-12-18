@@ -331,6 +331,21 @@ describe('locklint CLI', () => {
     expect(result.code).toBe(1);
   });
 
+  it('diagnoses the local setup with doctor', async () => {
+    const healthy = await run(['doctor', migrations]);
+    expect(healthy.code).toBe(0);
+    expect(healthy.out).toContain('LockLint doctor');
+    expect(healthy.out).toContain(`Node ${process.version}`);
+    expect(healthy.out).toContain('Git repository');
+    expect(healthy.out).toContain('migration files found');
+
+    const badConfig = join(dir, 'bad-doctor.json');
+    await writeFile(badConfig, 'nope');
+    const broken = await run(['doctor', '--config', badConfig]);
+    expect(broken.code).toBe(1);
+    expect(broken.out).toContain('✗');
+  });
+
   it('returns 2 for usage and IO errors', async () => {
     expect((await run(['check'])).code).toBe(2);
     expect((await run(['check', join(dir, 'missing.sql')])).code).toBe(2);

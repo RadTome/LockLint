@@ -33,6 +33,8 @@ Usage:
   locklint check <file.sql | directory | -> [...] [options]
   locklint explain <RULE_ID>
   locklint init [directory] [--force]
+  migrasafe help
+  locklint doctor [directory] [--config <file> | --no-config]
   locklint rules
   locklint --help
 
@@ -588,6 +590,93 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       ].join('\n'),
     );
     return 0;
+  }
+  if (argv[0] === 'doctor') {
+    const doctorArgs = argv.slice(1);
+    let doctorConfig: string | undefined;
+    let doctorNoConfig = false;
+    const targets: string[] = [];
+    for (let i = 0; i < doctorArgs.length; i++) {
+      const arg = doctorArgs[i]!;
+      if (arg === '--no-config') {
+        doctorNoConfig = true;
+      } else if (arg === '--config') {
+        doctorConfig = doctorArgs[++i];
+      } else if (arg.startsWith('--config=')) {
+        doctorConfig = arg.slice('--config='.length);
+      } else if (!arg.startsWith('-')) {
+        targets.push(arg);
+      }
+    }
+
+    const lines: string[] = [];
+    const ok = (text: string) => lines.push(`✓ ${text}`);
+    const warn = (text: string) => lines.push(`! ${text}`);
+    const bad = (text: string) => lines.push(`✗ ${text}`);
+
+    const nodeMajor = Number(process.versions.node.split('.')[0]);
+    if (nodeMajor >= 20) ok(`Node ${process.version}`);
+    else bad(`Node ${process.version} (LockLint needs Node 20+)`);
+
+    let project: ProjectConfig = {};
+    if (!doctorNoConfig) {
+      const path = doctorConfig ?? '.locklint.json';
+      const text = await tryRead(path);
+      if (text === null) {
+        if (doctorConfig) bad(`Config ${path} is not readable`);
+        else warn('No .locklint.json found (using defaults)');
+      } else {
+        try {
+          project = await loadConfig(path, read);
+          ok(`Config ${path} (failOn: ${project.failOn ?? 'high'})`);
+        } catch (error) {
+          bad(`Config ${path}: ${(error as Error).message}`);
+        }
+      }
+    }
+
+    if (project.baseline) {
+      const text = await tryRead(project.baseline);
+      if (text === null) {
+        warn(`Baseline ${project.baseline} not found`);
+      } else {
+        try {
+          const entries = Object.values(parseBaseline(text).files).flat();
+          ok(`Baseline ${project.baseline} (${entries.length} acknowledged findings)`);
+        } catch (error) {
+          bad(`Baseline ${project.baseline}: ${(error as Error).message}`);
+        }
+      }
+    }
+
+    if (project.plugins?.length) {
+      try {
+        const loaded = await loadPlugins(project.plugins);
+        ok(`Plugins: ${loaded.map((plugin) => plugin.id).join(', ')}`);
+      } catch (error) {
+        bad((error as Error).message);
+      }
+    }
+
+    try {
+      execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' });
+      ok('Git repository (needed for --changed-from)');
+    } catch {
+      warn('Not a git repository (--changed-from unavailable)');
+    }
+
+    if (targets.length > 0) {
+      try {
+        const found = await expandInputs(targets);
+        if (found.length > 0) ok(`${found.length} migration file${found.length === 1 ? '' : 's'} found`);
+        else warn('No .sql migration files found');
+      } catch (error) {
+        bad((error as Error).message);
+      }
+    }
+
+    io.out(['LockLint doctor', ...lines].join('\n'));
+    return lines.some((line) => line.startsWith('✗')) ? 1 : 0;
   }
   if (argv[0] === 'init') {
     const rest = argv.slice(1);

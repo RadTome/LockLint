@@ -36,13 +36,14 @@
     "build:lsp": "npm run build -w @locklint/lsp",
     "seo": "node scripts/generate-seo.mjs",
     "prerender": "node scripts/prerender.mjs",
+    "pack:check": "node scripts/pack-check.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "typecheck": "npm run build:engine && npm run typecheck --workspaces --if-present",
     "e2e": "node scripts/e2e-smoke.mjs",
     "sbom": "npm sbom --sbom-format=cyclonedx > sbom.cdx.json",
-    "verify": "npm run test:coverage && npm run typecheck && npm run build && npm run e2e"
+    "verify": "npm run test:coverage && npm run typecheck && npm run build && npm run pack:check && npm run e2e"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^8.0.0",

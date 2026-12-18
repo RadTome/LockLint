@@ -1,0 +1,558 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`report formatters > keeps the public output contract stable 1`] = `
+{
+  "engineVersion": "x",
+  "findings": [
+    {
+      "column": "plan",
+      "docsSlug": "add-column-not-null",
+      "line": 2,
+      "lock": {
+        "blocksReads": true,
+        "blocksWrites": true,
+        "duration": "scan",
+        "level": "ACCESS EXCLUSIVE",
+        "note": "Every existing row is checked against NOT NULL.",
+      },
+      "message": "Adding users.plan as NOT NULL without a default forces a full-table check under ACCESS EXCLUSIVE.",
+      "operationKind": "add_column",
+      "rewrite": "-- 1. Add the column as nullable (metadata-only):
+ALTER TABLE users ADD COLUMN plan text;
+
+-- 2. Backfill in batches (repeat until 0 rows):
+UPDATE users SET plan = <value> WHERE plan IS NULL;
+
+-- 3. Prove NOT NULL with a validated CHECK, then set it:
+ALTER TABLE users ADD CONSTRAINT users_plan_nn CHECK (plan IS NOT NULL) NOT VALID;
+ALTER TABLE users VALIDATE CONSTRAINT users_plan_nn;
+ALTER TABLE users ALTER COLUMN plan SET NOT NULL;
+ALTER TABLE users DROP CONSTRAINT users_plan_nn;",
+      "ruleId": "MS001",
+      "severity": "critical",
+      "statementIndex": 1,
+      "suggestion": "Adding a NOT NULL column with no default forces Postgres to scan (and often rewrite) the whole table under an ACCESS EXCLUSIVE lock.",
+      "table": "users",
+      "title": "ADD COLUMN NOT NULL without a default",
+    },
+    {
+      "column": "plan",
+      "docsSlug": "missing-lock-timeout",
+      "line": 2,
+      "lock": {
+        "blocksReads": true,
+        "blocksWrites": true,
+        "duration": "scan",
+        "level": "ACCESS EXCLUSIVE",
+        "note": "Every existing row is checked against NOT NULL.",
+      },
+      "message": "This migration requests strong locks but does not set lock_timeout, so it can queue behind a long query and block everything behind it.",
+      "operationKind": "add_column",
+      "rewrite": "SET lock_timeout = '5s';
+SET statement_timeout = '0';
+ALTER TABLE users ADD COLUMN plan text NOT NULL;",
+      "ruleId": "MS019",
+      "severity": "medium",
+      "statementIndex": 1,
+      "suggestion": "A migration with blocking DDL should set lock_timeout so it fails fast instead of queueing behind a long query and blocking everything.",
+      "table": "users",
+      "title": "Missing lock_timeout preamble",
+    },
+    {
+      "column": "plan",
+      "docsSlug": "multiple-blocking-ddl",
+      "line": 2,
+      "lock": {
+        "blocksReads": true,
+        "blocksWrites": true,
+        "duration": "scan",
+        "level": "ACCESS EXCLUSIVE",
+        "note": "Every existing row is checked against NOT NULL.",
+      },
+      "message": "This transaction contains 3 blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.",
+      "operationKind": "add_column",
+      "rewrite": "-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
+ADD COLUMN plan text NOT NULL",
+      "ruleId": "MS020",
+      "severity": "medium",
+      "statementIndex": 1,
+      "suggestion": "A transaction holding locks across several DDL statements blocks the table for the sum of their durations.",
+      "table": "users",
+      "title": "Multiple blocking DDL statements in one transaction",
+    },
+    {
+      "column": undefined,
+      "docsSlug": "create-index-non-concurrent",
+      "line": 3,
+      "lock": {
+        "blocksReads": false,
+        "blocksWrites": true,
+        "duration": "index_build",
+        "level": "SHARE",
+        "note": "Blocks writes for the whole build.",
+      },
+      "message": "CREATE INDEX on users blocks writes for the entire index build.",
+      "operationKind": "create_index",
+      "rewrite": "-- Run outside a transaction block:
+CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan)",
+      "ruleId": "MS005",
+      "severity": "high",
+      "statementIndex": 2,
+      "suggestion": "A regular CREATE INDEX takes a SHARE lock that blocks writes for the entire index build.",
+      "table": "users",
+      "title": "CREATE INDEX without CONCURRENTLY",
+    },
+    {
+      "column": "user_id",
+      "docsSlug": "add-foreign-key",
+      "line": 4,
+      "lock": {
+        "blocksReads": false,
+        "blocksWrites": true,
+        "duration": "scan",
+        "level": "SHARE ROW EXCLUSIVE",
+        "note": "Existing rows are validated under a write-blocking lock.",
+      },
+      "message": "Adding a foreign key on orders.user_id validates existing rows while blocking writes to the table.",
+      "operationKind": "add_constraint",
+      "rewrite": "ALTER TABLE orders ADD CONSTRAINT orders_user_fk FOREIGN KEY (user_id) REFERENCES users (id) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_user_fk;",
+      "ruleId": "MS007",
+      "severity": "high",
+      "statementIndex": 3,
+      "suggestion": "Adding a foreign key validates every row while holding locks on both tables, blocking writes.",
+      "table": "orders",
+      "title": "ADD FOREIGN KEY without NOT VALID",
+    },
+  ],
+  "schemaVersion": 1,
+  "statements": [
+    {
+      "command": "BEGIN",
+      "inTransaction": false,
+      "index": 0,
+      "line": 1,
+      "table": undefined,
+    },
+    {
+      "command": "ALTER TABLE",
+      "inTransaction": true,
+      "index": 1,
+      "line": 2,
+      "table": "users",
+    },
+    {
+      "command": "CREATE INDEX",
+      "inTransaction": true,
+      "index": 2,
+      "line": 3,
+      "table": "users",
+    },
+    {
+      "command": "ALTER TABLE",
+      "inTransaction": true,
+      "index": 3,
+      "line": 4,
+      "table": "orders",
+    },
+    {
+      "command": "COMMIT",
+      "inTransaction": true,
+      "index": 4,
+      "line": 5,
+      "table": undefined,
+    },
+  ],
+  "summary": {
+    "counts": {
+      "critical": 1,
+      "high": 2,
+      "info": 0,
+      "low": 0,
+      "medium": 2,
+    },
+    "estimatedRisk": "severe",
+    "grade": "F",
+    "hasBlockingDdl": true,
+    "operations": 3,
+    "passesPolicy": false,
+    "policyViolations": [
+      "MS001",
+      "MS005",
+      "MS007",
+    ],
+    "riskiestLock": "ACCESS EXCLUSIVE",
+    "score": 25,
+    "statements": 5,
+  },
+}
+`;
+
+exports[`report formatters > keeps the public output contract stable 2`] = `
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "properties": {
+        "grade": "F",
+        "passesPolicy": false,
+        "score": 25,
+      },
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "db/migrate/001.sql",
+                },
+                "region": {
+                  "startLine": 2,
+                },
+              },
+            },
+          ],
+          "message": {
+            "text": "Adding users.plan as NOT NULL without a default forces a full-table check under ACCESS EXCLUSIVE.
+
+Suggested fix:
+-- 1. Add the column as nullable (metadata-only):
+ALTER TABLE users ADD COLUMN plan text;
+
+-- 2. Backfill in batches (repeat until 0 rows):
+UPDATE users SET plan = <value> WHERE plan IS NULL;
+
+-- 3. Prove NOT NULL with a validated CHECK, then set it:
+ALTER TABLE users ADD CONSTRAINT users_plan_nn CHECK (plan IS NOT NULL) NOT VALID;
+ALTER TABLE users VALIDATE CONSTRAINT users_plan_nn;
+ALTER TABLE users ALTER COLUMN plan SET NOT NULL;
+ALTER TABLE users DROP CONSTRAINT users_plan_nn;",
+          },
+          "properties": {
+            "column": "plan",
+            "lock": "ACCESS EXCLUSIVE",
+            "severity": "critical",
+            "table": "users",
+          },
+          "ruleId": "MS001",
+        },
+        {
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "db/migrate/001.sql",
+                },
+                "region": {
+                  "startLine": 2,
+                },
+              },
+            },
+          ],
+          "message": {
+            "text": "This migration requests strong locks but does not set lock_timeout, so it can queue behind a long query and block everything behind it.
+
+Suggested fix:
+SET lock_timeout = '5s';
+SET statement_timeout = '0';
+ALTER TABLE users ADD COLUMN plan text NOT NULL;",
+          },
+          "properties": {
+            "column": "plan",
+            "lock": "ACCESS EXCLUSIVE",
+            "severity": "medium",
+            "table": "users",
+          },
+          "ruleId": "MS019",
+        },
+        {
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "db/migrate/001.sql",
+                },
+                "region": {
+                  "startLine": 2,
+                },
+              },
+            },
+          ],
+          "message": {
+            "text": "This transaction contains 3 blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.
+
+Suggested fix:
+-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
+ADD COLUMN plan text NOT NULL",
+          },
+          "properties": {
+            "column": "plan",
+            "lock": "ACCESS EXCLUSIVE",
+            "severity": "medium",
+            "table": "users",
+          },
+          "ruleId": "MS020",
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "db/migrate/001.sql",
+                },
+                "region": {
+                  "startLine": 3,
+                },
+              },
+            },
+          ],
+          "message": {
+            "text": "CREATE INDEX on users blocks writes for the entire index build.
+
+Suggested fix:
+-- Run outside a transaction block:
+CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan)",
+          },
+          "properties": {
+            "lock": "SHARE",
+            "severity": "high",
+            "table": "users",
+          },
+          "ruleId": "MS005",
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "db/migrate/001.sql",
+                },
+                "region": {
+                  "startLine": 4,
+                },
+              },
+            },
+          ],
+          "message": {
+            "text": "Adding a foreign key on orders.user_id validates existing rows while blocking writes to the table.
+
+Suggested fix:
+ALTER TABLE orders ADD CONSTRAINT orders_user_fk FOREIGN KEY (user_id) REFERENCES users (id) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_user_fk;",
+          },
+          "properties": {
+            "column": "user_id",
+            "lock": "SHARE ROW EXCLUSIVE",
+            "severity": "high",
+            "table": "orders",
+          },
+          "ruleId": "MS007",
+        },
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://radtome.github.io/LockLint",
+          "name": "LockLint",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "fullDescription": {
+                "text": "Every existing row must be checked against the new constraint. On a large table the table is unavailable for reads and writes for the entire scan, which can be minutes or hours.",
+              },
+              "helpUri": "https://radtome.github.io/LockLint/guides/add-column-not-null/",
+              "id": "MS001",
+              "name": "ADDCOLUMNNOTNULLwithoutadefault",
+              "shortDescription": {
+                "text": "Adding a NOT NULL column with no default forces Postgres to scan (and often rewrite) the whole table under an ACCESS EXCLUSIVE lock.",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning",
+              },
+              "fullDescription": {
+                "text": "Lock queues are FIFO: once a DDL statement waits for ACCESS EXCLUSIVE, every later query waits behind it too. A short lock_timeout turns a potential outage into a retryable error.",
+              },
+              "helpUri": "https://radtome.github.io/LockLint/guides/missing-lock-timeout/",
+              "id": "MS019",
+              "name": "Missinglock_timeoutpreamble",
+              "shortDescription": {
+                "text": "A migration with blocking DDL should set lock_timeout so it fails fast instead of queueing behind a long query and blocking everything.",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning",
+              },
+              "fullDescription": {
+                "text": "Postgres keeps locks until commit. Even brief ACCESS EXCLUSIVE statements accumulate if the transaction then does a slow backfill or waits on application traffic.",
+              },
+              "helpUri": "https://radtome.github.io/LockLint/guides/multiple-blocking-ddl/",
+              "id": "MS020",
+              "name": "MultipleblockingDDLstatementsinonetransaction",
+              "shortDescription": {
+                "text": "A transaction holding locks across several DDL statements blocks the table for the sum of their durations.",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "fullDescription": {
+                "text": "Reads can continue, but every INSERT, UPDATE and DELETE waits. On a busy table the build can take minutes and stall the application.",
+              },
+              "helpUri": "https://radtome.github.io/LockLint/guides/create-index-non-concurrent/",
+              "id": "MS005",
+              "name": "CREATEINDEXwithoutCONCURRENTLY",
+              "shortDescription": {
+                "text": "A regular CREATE INDEX takes a SHARE lock that blocks writes for the entire index build.",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "fullDescription": {
+                "text": "The referencing table is scanned to validate existing rows, and the referenced table is locked too. Splitting into NOT VALID + VALIDATE keeps the write block to a metadata change.",
+              },
+              "helpUri": "https://radtome.github.io/LockLint/guides/add-foreign-key/",
+              "id": "MS007",
+              "name": "ADDFOREIGNKEYwithoutNOTVALID",
+              "shortDescription": {
+                "text": "Adding a foreign key validates every row while holding locks on both tables, blocking writes.",
+              },
+            },
+          ],
+          "version": "0.1.0",
+        },
+      },
+    },
+  ],
+  "version": "2.1.0",
+}
+`;
+
+exports[`report formatters > keeps the public output contract stable 3`] = `
+"# LockLint report
+
+**Score: 25/100 (F)** · severe risk · 5 findings
+
+| Critical | High | Medium | Low | Info |
+| --- | --- | --- | --- | --- |
+| 1 | 2 | 2 | 0 | 0 |
+
+Statements: 5 · Operations: 3 · Riskiest lock: ACCESS EXCLUSIVE · Policy: FAIL
+
+## 1. [CRITICAL] MS001 — ADD COLUMN NOT NULL without a default
+
+Line 2 · \`users.plan\`
+
+Adding users.plan as NOT NULL without a default forces a full-table check under ACCESS EXCLUSIVE.
+
+Lock: **ACCESS EXCLUSIVE** (scan, blocks reads, blocks writes)
+
+**Why it matters:** Adding a NOT NULL column with no default forces Postgres to scan (and often rewrite) the whole table under an ACCESS EXCLUSIVE lock.
+
+**Safer approach:**
+
+\`\`\`sql
+-- 1. Add the column as nullable (metadata-only):
+ALTER TABLE users ADD COLUMN plan text;
+
+-- 2. Backfill in batches (repeat until 0 rows):
+UPDATE users SET plan = <value> WHERE plan IS NULL;
+
+-- 3. Prove NOT NULL with a validated CHECK, then set it:
+ALTER TABLE users ADD CONSTRAINT users_plan_nn CHECK (plan IS NOT NULL) NOT VALID;
+ALTER TABLE users VALIDATE CONSTRAINT users_plan_nn;
+ALTER TABLE users ALTER COLUMN plan SET NOT NULL;
+ALTER TABLE users DROP CONSTRAINT users_plan_nn;
+\`\`\`
+
+---
+
+## 2. [MEDIUM] MS019 — Missing lock_timeout preamble
+
+Line 2 · \`users.plan\`
+
+This migration requests strong locks but does not set lock_timeout, so it can queue behind a long query and block everything behind it.
+
+Lock: **ACCESS EXCLUSIVE** (scan, blocks reads, blocks writes)
+
+**Why it matters:** A migration with blocking DDL should set lock_timeout so it fails fast instead of queueing behind a long query and blocking everything.
+
+**Safer approach:**
+
+\`\`\`sql
+SET lock_timeout = '5s';
+SET statement_timeout = '0';
+ALTER TABLE users ADD COLUMN plan text NOT NULL;
+\`\`\`
+
+---
+
+## 3. [MEDIUM] MS020 — Multiple blocking DDL statements in one transaction
+
+Line 2 · \`users.plan\`
+
+This transaction contains 3 blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.
+
+Lock: **ACCESS EXCLUSIVE** (scan, blocks reads, blocks writes)
+
+**Why it matters:** A transaction holding locks across several DDL statements blocks the table for the sum of their durations.
+
+**Safer approach:**
+
+\`\`\`sql
+-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
+ADD COLUMN plan text NOT NULL
+\`\`\`
+
+---
+
+## 4. [HIGH] MS005 — CREATE INDEX without CONCURRENTLY
+
+Line 3 · \`users\`
+
+CREATE INDEX on users blocks writes for the entire index build.
+
+Lock: **SHARE** (index_build, blocks writes)
+
+**Why it matters:** A regular CREATE INDEX takes a SHARE lock that blocks writes for the entire index build.
+
+**Safer approach:**
+
+\`\`\`sql
+-- Run outside a transaction block:
+CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan)
+\`\`\`
+
+---
+
+## 5. [HIGH] MS007 — ADD FOREIGN KEY without NOT VALID
+
+Line 4 · \`orders.user_id\`
+
+Adding a foreign key on orders.user_id validates existing rows while blocking writes to the table.
+
+Lock: **SHARE ROW EXCLUSIVE** (scan, blocks writes)
+
+**Why it matters:** Adding a foreign key validates every row while holding locks on both tables, blocking writes.
+
+**Safer approach:**
+
+\`\`\`sql
+ALTER TABLE orders ADD CONSTRAINT orders_user_fk FOREIGN KEY (user_id) REFERENCES users (id) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_user_fk;
+\`\`\`
+
+---
+"
+`;
