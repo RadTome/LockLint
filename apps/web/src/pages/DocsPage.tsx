@@ -132,6 +132,20 @@ const NVIM = `vim.lsp.start({
   root_dir = vim.fn.getcwd(),
 })`;
 
+const PLUGIN = `// acme-plugin.mjs - load with --plugin or "plugins" in the config
+export default {
+  id: 'ACME001',
+  slug: 'no-drop-table',
+  title: 'ACME forbids DROP TABLE',
+  severity: 'critical',
+  category: 'data-loss',
+  summary: 'Company policy: never drop tables in a migration.',
+  evaluate: ({ operations }) =>
+    operations
+      .filter((op) => op.kind === 'drop_table')
+      .map((op) => ({ op, message: 'DROP TABLE is banned here; rename and retire it.' })),
+};`;
+
 const CLI_COMMANDS: string[][] = [
   ['check <file | dir | ->', 'Analyze one or more migrations; "-" reads stdin.'],
   ['explain <RULE_ID>', 'Print a rule: why it matters, the lock, and safe SQL.'],
@@ -148,6 +162,7 @@ const CLI_FLAGS: string[][] = [
   ['--config <file>', 'Project config (default: .locklint.json)'],
   ['--no-config', 'Ignore .locklint.json'],
   ['--policy <file>', 'Policy overrides on top of the config'],
+  ['--plugin <file>', 'Load a custom rule plugin (repeatable)'],
   ['--baseline <file>', 'Suppress findings recorded in a baseline'],
   ['--write-baseline <file>', 'Record current findings and exit 0'],
   ['--fix', 'Print the generated safe rewrites'],
@@ -175,6 +190,7 @@ const CONFIG_KEYS: string[][] = [
   ['extends', 'Inherit from another config (org-wide policy)'],
   ['exclude', 'Glob patterns to skip, e.g. ["db/legacy/**"]'],
   ['overrides', 'Per-path policy, e.g. [{ "files": ["db/legacy/**"], "rules": { "MS012": "warn" } }]'],
+  ['plugins', 'Custom rule plugin module paths, e.g. ["./acme-plugin.mjs"]'],
 ];
 
 const FAQS: Array<[string, string]> = [
@@ -369,13 +385,21 @@ locklint check db/migrate --baseline .locklint-baseline.json`}
             <code>getLockInfo</code>, <code>RULES</code>, <code>getRule</code>, <code>normalizePolicy</code>,{' '}
             <code>formatMarkdown</code>, <code>formatSarif</code>.
           </p>
+          <p className="prose-migra mt-6">
+            Custom rules are plugins: a module exporting a rule descriptor and an <code>evaluate</code>{' '}
+            function. Load them with <code>--plugin</code> or the <code>plugins</code> config key. Plugin
+            findings flow through the same scoring, policy, filtering and output as built-in rules, and a
+            crashing plugin is skipped instead of failing the run.
+          </p>
+          <CodeBlock className="mt-4" code={PLUGIN} language="js" title="acme-plugin.mjs" />
         </Section>
 
         <Section id="editor" title="Editor (LSP)">
           <p className="prose-migra">
             <code>locklint-lsp</code> speaks the Language Server Protocol over stdio, so any editor with an
-            LSP client gets the same findings while you write a migration. Install it with{' '}
-            <code>npm i -g @locklint/lsp</code>.
+            LSP client gets the same findings while you write a migration, including quick fixes that apply
+            the safe rewrite. Install it with <code>npm i -g @locklint/lsp</code>. A VS Code extension
+            wrapper lives in <code>editors/vscode</code>.
           </p>
           <CodeBlock className="mt-4" language="toml" title="Helix (languages.toml)" code={HELIX} />
           <CodeBlock className="mt-4" language="lua" title="Neovim (init.lua)" code={NVIM} />

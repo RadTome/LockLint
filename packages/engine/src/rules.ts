@@ -1,6 +1,7 @@
 import { getRule } from './catalog.js';
 import { getLockInfo, sizeEscalation } from './locks.js';
 import { buildRewrite } from './rewrites.js';
+import type { PluginFinding } from './plugins.js';
 import type {
   AnalyzeOptions,
   Finding,
@@ -407,6 +408,38 @@ export function evaluateRules(context: RuleContext): Finding[] {
           `This ALTER TABLE combines ${op.details.actionCount} actions; the strongest lock is held until the whole statement finishes.`,
         );
       }
+    }
+  }
+
+  // Custom rule plugins run after the built-in rules, through the same dedupe.
+  // A plugin that throws is skipped: it must never take the analysis down.
+  for (const plugin of options.plugins ?? []) {
+    let pluginFindings: PluginFinding[];
+    try {
+      pluginFindings = plugin.evaluate({ statements, operations, postgresVersion, tableSizeHint });
+    } catch {
+      continue;
+    }
+    for (const result of pluginFindings) {
+      const ruleId = result.ruleId ?? plugin.id;
+      const key = `${ruleId}:${result.op.statementIndex}:${result.op.raw}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      findings.push({
+        ruleId,
+        severity: result.severity ?? plugin.severity,
+        title: plugin.title,
+        message: result.message,
+        statementIndex: result.op.statementIndex,
+        line: result.op.line,
+        operationKind: result.op.kind,
+        table: result.op.table,
+        column: result.op.column,
+        lock: getLockInfo(result.op),
+        suggestion: result.suggestion ?? plugin.summary,
+        rewrite: result.rewrite,
+        docsSlug: plugin.slug,
+      });
     }
   }
 

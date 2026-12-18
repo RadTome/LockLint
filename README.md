@@ -86,6 +86,7 @@ locklint check migration.sql --pg 15 --size large  # Postgres version and table-
 locklint check migration.sql --policy policy.json --fix
 locklint check db/migrate --baseline .locklint-baseline.json
 locklint check db/migrate --write-baseline .locklint-baseline.json
+locklint check db/migrate --plugin ./acme-plugin.mjs   # custom rules
 locklint explain MS005                            # rule docs in the terminal
 locklint init db/migrate                          # write .locklint.json
 cat migration.sql | locklint check -               # read from stdin
@@ -127,13 +128,14 @@ Drop a `.locklint.json` in the directory you run from (or pass `--config`). Gene
 
 A baseline acknowledges existing findings so you can adopt LockLint without fixing everything first. Regenerate it with `--write-baseline` after intentional changes.
 
-Config files can also `extends` a shared org policy, `exclude` paths, and apply per-path `overrides`:
+Config files can also `extends` a shared org policy, `exclude` paths, apply per-path `overrides`, and load custom rule `plugins`:
 
 ```json
 {
   "extends": "./org-policy.json",
   "exclude": ["db/legacy/**"],
-  "overrides": [{ "files": ["db/experimental/**"], "failOn": "critical" }]
+  "overrides": [{ "files": ["db/experimental/**"], "failOn": "critical" }],
+  "plugins": ["./acme-plugin.mjs"]
 }
 ```
 
@@ -207,13 +209,13 @@ console.log(report.summary.score, report.findings);
 
 ### Editor integration (LSP)
 
-`locklint-lsp` is a dependency-free Language Server: open a migration in Helix, Neovim, VS Code or any LSP client and get the same diagnostics while you type.
+`locklint-lsp` is a dependency-free Language Server: open a migration in Helix, Neovim, VS Code or any LSP client and get the same diagnostics while you type, plus quick fixes that apply the safe rewrite.
 
 ```bash
 npm install -g @locklint/lsp   # exposes locklint-lsp
 ```
 
-See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs.
+See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`editors/vscode`](editors/vscode) for the VS Code extension.
 
 ## Rules
 
@@ -226,6 +228,7 @@ See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs.
 | `packages/engine` | Pure TypeScript parser, rules, lock model, policy, scoring, rewrites, Markdown/SARIF |
 | `packages/cli` | CI checker with `pretty/json/markdown/sarif/github` output and exit codes |
 | `packages/lsp` | Language Server (`locklint-lsp`) for live editor diagnostics |
+| `editors/vscode` | VS Code extension wrapper around the language server |
 | `apps/web` | React + Vite playground, rule catalog, docs and static SEO guides |
 | `action.yml` | Composite GitHub Action (SARIF, PR comments) |
 | `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots and llms.txt |
@@ -241,6 +244,7 @@ npm test           # engine, CLI and web tests
 npm run typecheck  # all workspaces
 npm run build      # engine → SEO → web → CLI
 npm run e2e        # checks the served production build
+npm run sbom       # CycloneDX SBOM of the dependency tree
 npm run verify     # all of the above in order
 ```
 

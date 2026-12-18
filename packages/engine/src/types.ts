@@ -5,6 +5,7 @@
  * touches a database. Reports are versioned so the API, CLI and UI can evolve
  * independently.
  */
+import type { RulePlugin } from './plugins.js';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 
@@ -59,6 +60,8 @@ export interface AnalyzeOptions {
   maxFindings?: number;
   /** Findings to silence programmatically, e.g. from a baseline file. */
   suppress?: Suppression[];
+  /** Custom rule plugins evaluated after the built-in rules. */
+  plugins?: RulePlugin[];
 }
 
 export interface SqlStatement {

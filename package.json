@@ -32,6 +32,7 @@
     "test:watch": "vitest",
     "typecheck": "npm run build:engine && npm run typecheck --workspaces --if-present",
     "e2e": "node scripts/e2e-smoke.mjs",
+    "sbom": "npm sbom --sbom-format=cyclonedx > sbom.cdx.json",
     "verify": "npm test && npm run typecheck && npm run build && npm run e2e"
   },
   "devDependencies": {

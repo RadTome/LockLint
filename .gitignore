@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 .vite/
+sbom.cdx.json
 .env
 .env.local
 *.log

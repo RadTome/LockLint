@@ -277,6 +277,29 @@ describe('locklint CLI', () => {
     expect(rules[0]).toHaveProperty('slug');
   });
 
+  it('loads custom rule plugins', async () => {
+    const pluginPath = join(dir, 'acme-plugin.mjs');
+    const dropFile = join(dir, 'drop.sql');
+    await writeFile(dropFile, 'DROP TABLE old_events;\n');
+    await writeFile(
+      pluginPath,
+      `export default {
+  id: 'ACME001',
+  slug: 'no-drop-table',
+  title: 'ACME forbids DROP TABLE',
+  severity: 'critical',
+  category: 'data-loss',
+  summary: 'Company policy: never drop tables.',
+  evaluate: ({ operations }) =>
+    operations.filter((op) => op.kind === 'drop_table').map((op) => ({ op, message: 'No DROP TABLE.' })),
+};\n`,
+    );
+    const result = await run(['check', dropFile, '--plugin', pluginPath, '--format', 'json']);
+    const report = JSON.parse(result.out) as { findings: Array<{ ruleId: string }> };
+    expect(report.findings.map((finding) => finding.ruleId)).toContain('ACME001');
+    expect(result.code).toBe(1);
+  });
+
   it('returns 2 for usage and IO errors', async () => {
     expect((await run(['check'])).code).toBe(2);
     expect((await run(['check', join(dir, 'missing.sql')])).code).toBe(2);
@@ -284,6 +307,7 @@ describe('locklint CLI', () => {
     expect((await run(['check', join(dir, 'safe.sql'), '--format', 'xml'])).code).toBe(2);
     expect((await run(['check', join(dir, 'safe.sql'), '--nope'])).code).toBe(2);
     expect((await run(['check', join(dir, 'safe.sql'), '--baseline', join(dir, 'missing-baseline.json')])).code).toBe(2);
+    expect((await run(['check', join(dir, 'safe.sql'), '--plugin', join(dir, 'missing-plugin.mjs')])).code).toBe(2);
     expect((await run(['unknown'])).code).toBe(2);
   });
 });

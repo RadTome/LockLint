@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { analyzeSql } from '@locklint/engine';
+import { analyzeSql, parseSql } from '@locklint/engine';
 import type { Severity } from '@locklint/engine';
 
 /**
@@ -39,6 +39,13 @@ const LSP_SEVERITY: Record<Severity, number> = {
   info: 4,
 };
 
+interface TrackedDiagnostic {
+  diagnostic: LspDiagnostic;
+  ruleId: string;
+  line: number;
+  rewrite?: string;
+}
+
 /** Frame a JSON-RPC message with the LSP base protocol header. */
 export function encodeMessage(message: JsonRpcMessage): string {
   const body = JSON.stringify(message);
@@ -75,6 +82,7 @@ export function extractMessages(buffer: Buffer): { messages: JsonRpcMessage[]; r
 
 export class LockLintServer {
   private documents = new Map<string, string>();
+  private latest = new Map<string, TrackedDiagnostic[]>();
   exitRequested = false;
 
   /** Handle one message and return the messages to send back. */
@@ -124,10 +132,20 @@ export class LockLintServer {
         }
         break;
       }
+      case 'textDocument/codeAction': {
+        const params = message.params as
+          | { textDocument?: { uri?: string }; range?: { start: { line: number }; end: { line: number } } }
+          | undefined;
+        const uri = params?.textDocument?.uri;
+        const range = params?.range;
+        respond(uri && range ? this.codeActions(uri, range.start.line, range.end.line) : []);
+        break;
+      }
       case 'textDocument/didClose': {
         const uri = (message.params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
         if (uri) {
           this.documents.delete(uri);
+          this.latest.delete(uri);
           out.push({
             jsonrpc: '2.0',
             method: 'textDocument/publishDiagnostics',
@@ -145,26 +163,69 @@ export class LockLintServer {
   private publish(uri: string): JsonRpcMessage {
     const text = this.documents.get(uri) ?? '';
     const report = analyzeSql(text);
-    const diagnostics: LspDiagnostic[] = report.findings.map((finding) => {
+    const tracked: TrackedDiagnostic[] = report.findings.map((finding) => {
       const line = Math.max(0, finding.line - 1);
       const notes = [
         finding.lock ? `Lock: ${finding.lock.level} (${finding.lock.duration}).` : '',
-        `Fix: ${finding.suggestion}`,
+        finding.suggestion ? `Fix: ${finding.suggestion}` : '',
         finding.rewrite ? `\n${finding.rewrite}` : '',
       ].filter(Boolean);
       return {
-        range: { start: { line, character: 0 }, end: { line, character: 200 } },
-        severity: LSP_SEVERITY[finding.severity],
-        code: finding.ruleId,
-        source: 'locklint',
-        message: `${finding.message}\n\n${notes.join('\n')}`,
+        ruleId: finding.ruleId,
+        line: finding.line,
+        rewrite: finding.rewrite,
+        diagnostic: {
+          range: { start: { line, character: 0 }, end: { line, character: 200 } },
+          severity: LSP_SEVERITY[finding.severity],
+          code: finding.ruleId,
+          source: 'locklint',
+          message: `${finding.message}\n\n${notes.join('\n')}`,
+        },
       };
     });
+    this.latest.set(uri, tracked);
     return {
       jsonrpc: '2.0',
       method: 'textDocument/publishDiagnostics',
-      params: { uri, diagnostics },
+      params: { uri, diagnostics: tracked.map((entry) => entry.diagnostic) },
     };
+  }
+
+  /** Quick fixes for findings with a generated rewrite inside the requested lines. */
+  private codeActions(uri: string, startLine: number, endLine: number): unknown[] {
+    const tracked = this.latest.get(uri) ?? [];
+    const lines = (this.documents.get(uri) ?? '').split('\n');
+    const statements = parseSql(this.documents.get(uri) ?? '');
+    const actions: unknown[] = [];
+
+    for (const entry of tracked) {
+      if (!entry.rewrite) continue;
+      const lineIndex = entry.line - 1;
+      if (lineIndex < startLine || lineIndex > endLine) continue;
+      const statement = statements.find((item) => entry.line >= item.startLine && entry.line <= item.endLine);
+      if (!statement) continue;
+      const lastLine = Math.min(statement.endLine - 1, lines.length - 1);
+      const end =
+        statement.endLine < lines.length
+          ? { line: statement.endLine, character: 0 }
+          : { line: lastLine, character: lines[lastLine]?.length ?? 0 };
+      actions.push({
+        title: `Apply LockLint safe rewrite (${entry.ruleId})`,
+        kind: 'quickfix',
+        diagnostics: [entry.diagnostic],
+        edit: {
+          changes: {
+            [uri]: [
+              {
+                range: { start: { line: statement.startLine - 1, character: 0 }, end },
+                newText: entry.rewrite,
+              },
+            ],
+          },
+        },
+      });
+    }
+    return actions;
   }
 }
 

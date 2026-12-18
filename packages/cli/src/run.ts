@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFile as fsReadFile, readdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   analyzeSql,
   ENGINE_VERSION,
@@ -8,7 +9,7 @@ import {
   formatSarif,
   RULES,
 } from '@locklint/engine';
-import type { AnalysisReport, PolicyConfig, PolicyRuleAction, Severity, TableSizeHint } from '@locklint/engine';
+import type { AnalysisReport, PolicyConfig, PolicyRuleAction, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
 import { parseBaseline, serializeBaseline, suppressionsFor, withFileEntries } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
 import { matchPattern } from './glob.js';
@@ -46,6 +47,7 @@ Check options:
   --policy <file.json>                  Policy overrides on top of the config
   --baseline <file.json>                Suppress findings recorded in a baseline
   --write-baseline <file.json>           Record current findings and exit 0
+  --plugin <file.mjs>                   Load a custom rule plugin (repeatable)
   --no-info                             Hide informational findings
   --fix                                 Print suggested SQL rewrites
   --quiet                               Only print the summary line
@@ -94,6 +96,8 @@ export interface ProjectConfig extends PolicyConfig {
   exclude?: string[];
   /** Per-path policy overrides, applied in order. */
   overrides?: PolicyOverride[];
+  /** Rule plugin module paths, resolved relative to the working directory. */
+  plugins?: string[];
 }
 
 interface FileReport {
@@ -134,6 +138,9 @@ function parseConfig(text: string, source: string): ProjectConfig {
       }
     }
   }
+  if (raw.plugins !== undefined && (!Array.isArray(raw.plugins) || raw.plugins.some((item) => typeof item !== 'string'))) {
+    throw new Error(`${source}: "plugins" must be an array of module paths.`);
+  }
   return raw as ProjectConfig;
 }
 
@@ -146,6 +153,7 @@ function mergeConfig(base: ProjectConfig, override: ProjectConfig): ProjectConfi
     baseline: override.baseline ?? base.baseline,
     exclude: [...(base.exclude ?? []), ...(override.exclude ?? [])],
     overrides: [...(base.overrides ?? []), ...(override.overrides ?? [])],
+    plugins: [...(base.plugins ?? []), ...(override.plugins ?? [])],
   };
 }
 
@@ -170,6 +178,37 @@ function policyForFile(base: PolicyConfig, overrides: PolicyOverride[] | undefin
     policy = mergePolicy(policy, override);
   }
   return policy;
+}
+
+/** Load rule plugin modules. Each default export is a plugin or an array of them. */
+async function loadPlugins(paths: string[]): Promise<RulePlugin[]> {
+  const plugins: RulePlugin[] = [];
+  for (const path of paths) {
+    let module: { default?: unknown };
+    try {
+      module = (await import(pathToFileURL(resolve(path)).href)) as { default?: unknown };
+    } catch (error) {
+      throw new Error(`Could not load plugin ${path}: ${(error as Error).message}`);
+    }
+    const entries = Array.isArray(module.default) ? module.default : [module.default];
+    for (const entry of entries) {
+      const plugin = entry as Partial<RulePlugin> | undefined;
+      if (
+        !plugin ||
+        typeof plugin.id !== 'string' ||
+        typeof plugin.slug !== 'string' ||
+        typeof plugin.title !== 'string' ||
+        typeof plugin.severity !== 'string' ||
+        typeof plugin.category !== 'string' ||
+        typeof plugin.summary !== 'string' ||
+        typeof plugin.evaluate !== 'function'
+      ) {
+        throw new Error(`${path}: a plugin needs id, slug, title, severity, category, summary and evaluate.`);
+      }
+      plugins.push(plugin as RulePlugin);
+    }
+  }
+  return plugins;
 }
 
 function mergePolicy(base: PolicyConfig, override: PolicyConfig): PolicyConfig {
@@ -597,6 +636,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   let fix = false;
   let quiet = false;
   let changedFrom: string | undefined;
+  const pluginPaths: string[] = [];
 
   for (let i = 0; i < args.length; ) {
     const arg = args[i]!;
@@ -670,6 +710,12 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     if (changedFlag) {
       changedFrom = changedFlag.value;
       i = changedFlag.next;
+      continue;
+    }
+    const pluginFlag = parseFlagValue(args, i, '--plugin');
+    if (pluginFlag) {
+      pluginPaths.push(pluginFlag.value);
+      i = pluginFlag.next;
       continue;
     }
     const configFlag = parseFlagValue(args, i, '--config');
@@ -806,6 +852,14 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     }
   }
 
+  let plugins: RulePlugin[];
+  try {
+    plugins = await loadPlugins([...(config.plugins ?? []), ...pluginPaths]);
+  } catch (error) {
+    io.err((error as Error).message);
+    return 2;
+  }
+
   const results: FileReport[] = [];
   for (const file of files) {
     let sql: string;
@@ -821,6 +875,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
         policy: policyForFile(policy, config.overrides, file),
         includeInfo,
         suppress: writeBaselineFile || !baselinePath ? [] : suppressionsFor(baseline, file),
+        plugins,
       }),
     });
   }

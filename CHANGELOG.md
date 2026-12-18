@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Custom rule plugins (`--plugin`, `plugins` config key) with failure isolation, and LSP quick fixes that apply safe rewrites.
+- VS Code extension wrapper in `editors/vscode`.
+- SBOM generation (`npm run sbom`, CycloneDX) uploaded with releases.
 - Diff-aware checks (`--changed-from <ref>`), JUnit XML and HTML report formats, and `rules --format json`.
 - Config `extends` for shared org policy, `exclude` globs and per-path `overrides`, backed by a small glob matcher.
 - CI templates for GitHub, GitLab, Azure Pipelines, Bitbucket and Jenkins in `examples/ci/`.

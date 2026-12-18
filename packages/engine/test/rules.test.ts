@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeSql } from '@locklint/engine';
-import type { AnalyzeOptions } from '@locklint/engine';
+import type { AnalyzeOptions, RulePlugin } from '@locklint/engine';
 
 function ruleIds(sql: string, options: AnalyzeOptions = {}): string[] {
   return analyzeSql(sql, options).findings.map((f) => f.ruleId);
@@ -122,5 +122,39 @@ describe('rewrites stay executable', () => {
     const finding = report.findings.find((f) => f.ruleId === 'MS019');
     expect(finding?.rewrite).toContain("SET lock_timeout = '5s';");
     expect(finding?.rewrite).toContain('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+  });
+});
+
+describe('custom rule plugins', () => {
+  const plugin: RulePlugin = {
+    id: 'ACME001',
+    slug: 'no-drop-table',
+    title: 'ACME forbids DROP TABLE',
+    severity: 'critical',
+    category: 'data-loss',
+    summary: 'Company policy: never drop tables in a migration.',
+    evaluate: ({ operations }) =>
+      operations
+        .filter((op) => op.kind === 'drop_table')
+        .map((op) => ({ op, message: `ACME policy: ${op.table ?? 'table'} must not be dropped.` })),
+  };
+
+  it('adds plugin findings through scoring and policy', () => {
+    const report = analyzeSql('DROP TABLE old_events;', { plugins: [plugin] });
+    const finding = report.findings.find((f) => f.ruleId === 'ACME001');
+    expect(finding?.severity).toBe('critical');
+    expect(finding?.docsSlug).toBe('no-drop-table');
+    expect(report.summary.passesPolicy).toBe(false);
+  });
+
+  it('survives a broken plugin', () => {
+    const broken: RulePlugin = {
+      ...plugin,
+      evaluate: () => {
+        throw new Error('boom');
+      },
+    };
+    const report = analyzeSql('DROP TABLE old_events;', { plugins: [broken] });
+    expect(report.findings.map((f) => f.ruleId)).toContain('MS013');
   });
 });

@@ -75,6 +75,28 @@ describe('LSP server', () => {
     expect((closed?.params as { diagnostics: unknown[] }).diagnostics).toHaveLength(0);
   });
 
+  it('offers a quick fix that applies the safe rewrite', () => {
+    const server = new LockLintServer();
+    open(server, 'file:///fix.sql', 'ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+    const [response] = server.handle({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'textDocument/codeAction',
+      params: {
+        textDocument: { uri: 'file:///fix.sql' },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 10 } },
+        context: { diagnostics: [] },
+      },
+    });
+    const actions = response?.result as Array<{
+      title: string;
+      edit: { changes: Record<string, Array<{ newText: string }>> };
+    }>;
+    const ms001 = actions.find((action) => action.title.includes('MS001'));
+    expect(ms001).toBeDefined();
+    expect(ms001?.edit.changes['file:///fix.sql']?.[0]?.newText).toContain('ALTER TABLE users ADD COLUMN plan text;');
+  });
+
   it('rejects unknown requests and honors exit', () => {
     const server = new LockLintServer();
     const [error] = server.handle({ jsonrpc: '2.0', id: 2, method: 'workspace/whatever' });

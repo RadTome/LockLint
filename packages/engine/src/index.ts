@@ -5,6 +5,7 @@ export { extractOperations, extractAllOperations, splitTopLevel, isVolatileDefau
 export { getLockInfo, lockRank, sizeEscalation } from './locks.js';
 export { evaluateRules } from './rules.js';
 export { buildRewrite } from './rewrites.js';
+export type { PluginContext, PluginFinding, RulePlugin } from './plugins.js';
 export { applySuppressions, extractIgnoreDirectives } from './suppress.js';
 export type { IgnoreDirective } from './suppress.js';
 export { normalizePolicy, applyPolicy, DEFAULT_POLICY } from './policy.js';

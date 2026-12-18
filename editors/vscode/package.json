@@ -1,0 +1,40 @@
+{
+  "name": "locklint-vscode",
+  "displayName": "LockLint",
+  "description": "Lock-aware diagnostics and quick fixes for Postgres migrations, powered by locklint-lsp.",
+  "version": "0.1.0",
+  "publisher": "RadToMe",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Linters"],
+  "keywords": ["postgres", "sql", "migration", "lsp", "locklint"],
+  "activationEvents": ["onLanguage:sql"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "LockLint",
+      "properties": {
+        "locklint.serverPath": {
+          "type": "string",
+          "default": "locklint-lsp",
+          "description": "Command used to start the LockLint language server (install @locklint/lsp)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^7.0.2"
+  }
+}
