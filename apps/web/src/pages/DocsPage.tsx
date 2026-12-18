@@ -12,6 +12,7 @@ const NAV = [
   ['config', 'Configuration'],
   ['suppression', 'Suppressions'],
   ['engine', 'Engine library'],
+  ['editor', 'Editor (LSP)'],
   ['faq', 'FAQ'],
   ['contributing', 'Contributing'],
 ] as const;
@@ -117,6 +118,19 @@ for (const finding of report.findings) {
 
 // one SARIF run with the migration's repository-relative path
 const sarif = formatSarif(report, 'db/migrate/042_add_plan.sql');`;
+
+const HELIX = `[language-server.locklint]
+command = "locklint-lsp"
+
+[[language]]
+name = "sql"
+language-servers = ["locklint"]`;
+
+const NVIM = `vim.lsp.start({
+  name = "locklint",
+  cmd = { "locklint-lsp" },
+  root_dir = vim.fn.getcwd(),
+})`;
 
 const CLI_COMMANDS: string[][] = [
   ['check <file | dir | ->', 'Analyze one or more migrations; "-" reads stdin.'],
@@ -351,6 +365,16 @@ locklint check db/migrate --baseline .locklint-baseline.json`}
             <code>getLockInfo</code>, <code>RULES</code>, <code>getRule</code>, <code>normalizePolicy</code>,{' '}
             <code>formatMarkdown</code>, <code>formatSarif</code>.
           </p>
+        </Section>
+
+        <Section id="editor" title="Editor (LSP)">
+          <p className="prose-migra">
+            <code>locklint-lsp</code> speaks the Language Server Protocol over stdio, so any editor with an
+            LSP client gets the same findings while you write a migration. Install it with{' '}
+            <code>npm i -g @locklint/lsp</code>.
+          </p>
+          <CodeBlock className="mt-4" language="toml" title="Helix (languages.toml)" code={HELIX} />
+          <CodeBlock className="mt-4" language="lua" title="Neovim (init.lua)" code={NVIM} />
         </Section>
 
         <Section id="faq" title="FAQ">

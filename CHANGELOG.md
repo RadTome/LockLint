@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - GitHub Action for checking migration globs, emitting SARIF and posting a PR comment.
 - `github` output format with inline GitHub annotations in the CLI.
 - Dockerfile and pre-commit hook.
+- `locklint-lsp` Language Server (full document sync, push diagnostics) for editor integration.
+- Static prerendering of every route (landing, analyzer, rule catalog, 34 rule pages, docs and legal pages) for GitHub Pages and crawlers that do not run JavaScript.
 - `locklint explain <RULE_ID>`, `locklint init [directory]`, and stdin input (`locklint check -`).
 - JSON schema for `.locklint.json` and file upload/drag-and-drop in the playground.
 - README banner and a launch kit in `docs/`.

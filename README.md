@@ -193,6 +193,16 @@ const report = analyzeSql(sql, { policy: { failOn: 'high' } });
 console.log(report.summary.score, report.findings);
 ```
 
+### Editor integration (LSP)
+
+`locklint-lsp` is a dependency-free Language Server: open a migration in Helix, Neovim, VS Code or any LSP client and get the same diagnostics while you type.
+
+```bash
+npm install -g @locklint/lsp   # exposes locklint-lsp
+```
+
+See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs.
+
 ## Rules
 
 34 lock-aware rules (`MS001`–`MS034`) cover rewrites, locking, data loss, constraints, indexes, partitions, transactions and more. Every rule has a stable ID, a severity, a lock explanation, a dangerous example and a safe pattern. Browse the catalog in the playground at `/rules`, or run `locklint rules`.
@@ -203,6 +213,7 @@ console.log(report.summary.score, report.findings);
 | --- | --- |
 | `packages/engine` | Pure TypeScript parser, rules, lock model, policy, scoring, rewrites, Markdown/SARIF |
 | `packages/cli` | CI checker with `pretty/json/markdown/sarif/github` output and exit codes |
+| `packages/lsp` | Language Server (`locklint-lsp`) for live editor diagnostics |
 | `apps/web` | React + Vite playground, rule catalog, docs and static SEO guides |
 | `action.yml` | Composite GitHub Action (SARIF, PR comments) |
 | `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots and llms.txt |

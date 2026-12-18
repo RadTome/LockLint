@@ -37,9 +37,7 @@ jobs:
           VITE_SITE_URL: ${{ steps.pages.outputs.base_url }}
           BASE_PATH: ${{ steps.pages.outputs.base_path }}
           SITE_URL: ${{ steps.pages.outputs.base_url }}
-        run: |
-          npm run build
-          cp apps/web/dist/index.html apps/web/dist/404.html
+        run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist

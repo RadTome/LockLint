@@ -1,0 +1,32 @@
+{
+  "name": "@locklint/lsp",
+  "version": "0.1.0",
+  "description": "Language Server Protocol implementation for LockLint: live Postgres migration diagnostics in any editor.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "locklint-lsp": "./dist/server.js"
+  },
+  "main": "./dist/index.js",
+  "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RadToMe/LockLint.git",
+    "directory": "packages/lsp"
+  },
+  "homepage": "https://radtome.github.io/LockLint",
+  "keywords": ["postgres", "migration", "lsp", "language-server", "editor", "sql"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@locklint/engine": "*"
+  }
+}

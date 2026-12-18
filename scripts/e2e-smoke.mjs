@@ -76,7 +76,15 @@ const server = createServer(async (request, response) => {
   }
   if (pathname.endsWith('/')) file = join(file, 'index.html');
   try {
-    if (!(await stat(file)).isFile() && (await exists(`${file}.html`))) file = `${file}.html`;
+    // GitHub Pages resolves /route to route.html and directories to index.html.
+    let info = null;
+    try {
+      info = await stat(file);
+    } catch {
+      info = null;
+    }
+    if (!info && (await exists(`${file}.html`))) file = `${file}.html`;
+    else if (info?.isDirectory()) file = join(file, 'index.html');
     const data = await readFile(file);
     response.writeHead(200, { 'content-type': contentType(file) });
     response.end(data);
@@ -110,8 +118,26 @@ try {
 
   const analyzer = await fetch(`${origin}/analyzer`);
   const analyzerHtml = await analyzer.text();
-  check(analyzer.status === 200, 'analyzer SPA route returns 200');
-  check(analyzerHtml.includes('id="root"'), 'analyzer is served by SPA fallback');
+  check(analyzer.status === 200, 'analyzer route returns 200');
+  check(analyzerHtml.includes('id="root"'), 'analyzer has app root');
+  check(analyzerHtml.includes('Migration analyzer'), 'analyzer route is prerendered');
+  check(await exists(join(DIST, '404.html')), '404.html fallback is generated');
+
+  for (const [route, marker] of [
+    ['/docs', 'Everything, in one page.'],
+    ['/rules', 'ways a migration can hurt you'],
+    ['/rules/add-column-not-null', 'ADD COLUMN NOT NULL without a default'],
+  ]) {
+    const response = await fetch(`${origin}${route}`);
+    const html = await response.text();
+    check(response.status === 200, `prerendered route returns 200: ${route}`);
+    check(html.includes(marker), `prerendered route has content: ${route}`);
+    check(!html.includes('<div id="root"></div>'), `prerendered route has markup: ${route}`);
+  }
+
+  const unknown = await fetch(`${origin}/definitely-not-a-route`);
+  check(unknown.status === 200, 'unknown route gets the SPA fallback');
+  check((await unknown.text()).includes('id="root"'), 'SPA fallback contains the app root');
 
   const sitemapResponse = await fetch(`${origin}/sitemap.xml`);
   const sitemap = await sitemapResponse.text();

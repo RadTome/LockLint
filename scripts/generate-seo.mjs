@@ -353,7 +353,7 @@ async function main() {
   }
   await writeFile(join(GUIDES, 'index.html'), indexPath(EXTRA_PAGES), 'utf8');
 
-  const corePaths = ['/', '/analyzer', '/rules', '/docs', '/guides/'];
+  const corePaths = ['/', '/analyzer', '/rules', '/docs', '/guides/', ...RULES.map((rule) => `/rules/${rule.slug}`)];
   const guidePaths = allSlugs.map((slug) => `/guides/${slug}/`);
   await writeFile(join(PUBLIC, 'sitemap.xml'), sitemap([...corePaths, ...guidePaths]), 'utf8');
   await writeFile(join(PUBLIC, 'robots.txt'), ROBOTS, 'utf8');
