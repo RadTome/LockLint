@@ -1,17 +1,32 @@
 {
-  "name": "@migrasafe/cli",
+  "name": "locklint",
   "version": "0.1.0",
-  "description": "CI-friendly Postgres migration safety checker.",
+  "description": "CI-friendly Postgres migration safety checker with pretty, JSON, Markdown, SARIF and GitHub annotation output.",
+  "license": "MIT",
   "type": "module",
   "bin": {
-    "migrasafe": "./dist/cli.js"
+    "locklint": "./dist/cli.js"
   },
   "main": "./dist/index.js",
+  "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RadToMe/LockLint.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://radtome.github.io/LockLint",
+  "keywords": ["postgres", "postgresql", "migration", "cli", "ci", "sarif", "linter"],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@migrasafe/engine": "*"
+    "@locklint/engine": "*"
   }
 }

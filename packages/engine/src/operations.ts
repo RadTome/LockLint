@@ -323,6 +323,16 @@ function parseAlterTable(statement: SqlStatement): Operation[] {
       continue;
     }
 
+    const setLogged = /^set\s+(logged|unlogged)\b/i.exec(lower);
+    if (setLogged) {
+      operations.push({
+        ...base,
+        kind: 'alter_table_other',
+        details: { ...base.details, setLogged: setLogged[1]!.toLowerCase() },
+      });
+      continue;
+    }
+
     if (/^attach\s+partition\b/i.test(lower)) {
       operations.push({ ...base, kind: 'attach_partition', details: { ...base.details, attachPartition: true } });
       continue;
@@ -351,6 +361,29 @@ export function extractOperations(statement: SqlStatement): Operation[] {
   const lower = sql.toLowerCase();
 
   if (/^alter\s+table\b/.test(lower)) return parseAlterTable(statement);
+
+  if (/^lock\s+table?\b/.test(lower)) {
+    const mode = /\bin\s+([A-Za-z ]+?)\s+mode\b/i.exec(sql)?.[1]?.trim().toUpperCase() ?? 'ACCESS EXCLUSIVE';
+    return [
+      {
+        ...base,
+        kind: 'alter_table_other',
+        table: statement.objectName,
+        details: { explicitLock: mode },
+      },
+    ];
+  }
+
+  if (/^refresh\s+materialized\s+view\b/.test(lower)) {
+    return [
+      {
+        ...base,
+        kind: 'maintenance',
+        table: statement.objectName,
+        details: { refreshMatview: true, concurrently: /\bconcurrently\b/i.test(sql) },
+      },
+    ];
+  }
 
   if (/^create\s+(?:unique\s+)?index\b/.test(lower)) {
     const m = new RegExp(

@@ -1,0 +1,132 @@
+name: 'LockLint'
+description: 'Catch dangerous Postgres migrations before they lock production.'
+author: 'LockLint contributors'
+
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  path:
+    description: 'Migration file, directory or glob to check.'
+    required: false
+    default: 'db/migrate/*.sql'
+  fail-on:
+    description: 'Lowest severity that fails the check: critical, high, medium, low, info or never.'
+    required: false
+    default: 'high'
+  postgres-version:
+    description: 'Postgres major version (9-18) used for version-specific rules.'
+    required: false
+    default: '15'
+  table-size:
+    description: 'Table size hint (small, medium, large, huge) used to escalate slow operations.'
+    required: false
+    default: 'medium'
+  policy:
+    description: 'Optional path to a policy JSON file (failOn, rules, postgresVersion, tableSizeHint).'
+    required: false
+    default: ''
+  format:
+    description: 'Output format: pretty, github, json, markdown or sarif.'
+    required: false
+    default: 'pretty'
+  output:
+    description: 'Optional file to write the report to. For sarif, upload this file with github/codeql-action/upload-sarif.'
+    required: false
+    default: ''
+  comment:
+    description: 'Post or update a Markdown report comment on the pull request. Needs pull-requests: write.'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Install and build LockLint
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --no-audit --no-fund
+        npm run build:engine
+        npm run build:cli
+
+    - name: Check migrations
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_POSTGRES_VERSION: ${{ inputs.postgres-version }}
+        INPUT_TABLE_SIZE: ${{ inputs.table-size }}
+        INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+      run: |
+        set -uo pipefail
+        shopt -s nullglob globstar
+
+        cli="$GITHUB_ACTION_PATH/packages/cli/dist/cli.js"
+        target="$INPUT_PATH"
+        if [ -d "$target" ]; then
+          target="$target/**/*.sql"
+        fi
+
+        matches=( $target )
+        if [ ${#matches[@]} -eq 0 ]; then
+          echo "::warning title=LockLint::No files matched '$INPUT_PATH'."
+          exit 0
+        fi
+
+        args=(check "${matches[@]}" --fail-on "$INPUT_FAIL_ON" --pg "$INPUT_POSTGRES_VERSION" --size "$INPUT_TABLE_SIZE")
+        if [ -n "$INPUT_POLICY" ]; then
+          args+=(--policy "$INPUT_POLICY")
+        fi
+
+        status=0
+        if [ -n "$INPUT_OUTPUT" ]; then
+          node "$cli" "${args[@]}" --format "$INPUT_FORMAT" > "$INPUT_OUTPUT" || status=$?
+          if [ "$INPUT_FORMAT" != "sarif" ]; then
+            cat "$INPUT_OUTPUT"
+          fi
+        else
+          node "$cli" "${args[@]}" --format "$INPUT_FORMAT" || status=$?
+        fi
+
+        if [ "$INPUT_COMMENT" = "true" ]; then
+          node "$cli" "${args[@]}" --format markdown > "$RUNNER_TEMP/locklint-comment.md" || true
+        fi
+
+        exit $status
+
+    - name: Comment on the pull request
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      uses: actions/github-script@v7
+      env:
+        LOCKLINT_REPORT: ${{ runner.temp }}/locklint-comment.md
+      with:
+        script: |
+          const fs = require('fs');
+          const marker = '<!-- locklint-report -->';
+          let body = marker + '\n' + fs.readFileSync(process.env.LOCKLINT_REPORT, 'utf8');
+          if (body.length > 60000) body = body.slice(0, 60000) + '\n\n_Report truncated._';
+
+          const { owner, repo } = context.repo;
+          const issue_number = context.payload.pull_request.number;
+          const comments = await github.paginate(github.rest.issues.listComments, {
+            owner,
+            repo,
+            issue_number,
+            per_page: 100,
+          });
+          const existing = comments.find((comment) => comment.body?.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+          } else {
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+          }

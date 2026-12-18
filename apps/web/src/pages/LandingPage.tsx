@@ -1,12 +1,12 @@
 import type { ComponentType } from 'react';
 import { Link } from 'react-router-dom';
-import { RULES } from '@migrasafe/engine';
+import { RULES } from '@locklint/engine';
 import { Faq } from '../components/Faq';
-import { ArrowRight, Check, FileCode, Gauge, GitBranch, Lock, ShieldCheck, Spark, Terminal } from '../components/Icons';
+import { ArrowRight, Check, FileCode, Gauge, GitBranch, Github, Lock, ShieldCheck, Spark, Terminal } from '../components/Icons';
 import { LiveDemo } from '../components/LiveDemo';
-import { PricingCards } from '../components/PricingCards';
 import { RuleCard } from '../components/RuleCard';
 import { useMeta } from '../lib/useMeta';
+import { REPO_URL } from '../lib/site';
 
 interface Feature {
   icon: ComponentType<{ className?: string }>;
@@ -38,39 +38,39 @@ const FEATURES: Feature[] = [
   {
     icon: ShieldCheck,
     title: 'Private by construction',
-    body: 'The free analyzer runs entirely in your browser. The hosted API analyzes in memory and never stores your SQL.',
+    body: 'The analyzer runs entirely in your browser. There is no backend, no account, and no SQL upload.',
   },
   {
     icon: Terminal,
-    title: 'Zero-install to start',
-    body: 'No database connection string, no agent, no schema upload. Paste SQL and get an answer in milliseconds.',
+    title: 'Free and open source',
+    body: 'MIT licensed. Run the CLI locally, wire it into a GitHub Action, or embed the engine in your own tooling.',
   },
 ];
 
 const FAQS = [
   {
     q: 'Does my SQL leave my browser?',
-    a: 'No. The analyzer on this site imports the engine and runs it locally. SQL is only sent to the hosted API if you explicitly use the CI API with an API key, and the API does not persist it.',
+    a: 'No. The analyzer on this site imports the engine and runs it locally. There is no hosted API, no account, and no server that receives your SQL.',
   },
   {
     q: 'Is this a replacement for reviewing migrations?',
-    a: 'No. MigraSafe catches lock, rewrite, and data-loss hazards. It cannot know your application semantics, so a human should still review correctness, rollback plans and backups.',
+    a: 'No. LockLint catches lock, rewrite, and data-loss hazards. It cannot know your application semantics, so a human should still review correctness, rollback plans and backups.',
   },
   {
     q: 'Which Postgres versions are supported?',
-    a: 'Rules target Postgres 12–18, with version-specific notes (for example, the fast-default behavior introduced in 11, or REINDEX CONCURRENTLY in 12). You can set the version in the analyzer and API.',
+    a: 'Rules target Postgres 12–18, with version-specific notes (for example, the fast-default behavior introduced in 11, or REINDEX CONCURRENTLY in 12). You can set the version in the analyzer and the CLI.',
   },
   {
     q: 'How accurate are the lock estimates?',
     a: 'Lock modes are exact; durations are categorized (metadata, scan, rewrite, index build) because actual time depends on data size and hardware. The table-size hint escalates severity for slow operations.',
   },
   {
-    q: 'What is the paid CI gate?',
-    a: 'The same deterministic engine behind an authenticated API. Your pipeline sends a migration, gets a JSON/SARIF report, and fails the build according to your policy. Pro includes 5,000 scans/month; Team 50,000.',
+    q: 'Is it really free?',
+    a: 'Yes. LockLint is MIT licensed with no paid tier: the playground, the CLI, the GitHub Action and the engine are all free to use, modify and self-host.',
   },
   {
-    q: 'How do billing and cancellation work?',
-    a: 'Subscriptions are handled by Stripe Checkout. You receive an API key on the success page. Manage or cancel anytime in the Stripe billing portal from your account page.',
+    q: 'How do I add it to CI?',
+    a: 'Run the CLI on a migration file, or use the GitHub Action from this repository. Set --fail-on (or a policy file) to choose which severity fails the build, and upload the SARIF output to GitHub code scanning.',
   },
 ];
 
@@ -100,8 +100,8 @@ const PREVIEW_RULES = RULES.filter((rule) => PREVIEW_IDS.includes(rule.id));
 
 export function LandingPage() {
   useMeta(
-    'MigraSafe — Catch dangerous Postgres migrations before they lock production',
-    'Free, private Postgres migration analyzer. Detect ACCESS EXCLUSIVE locks, table rewrites, and unsafe DDL, get safe rewrites, and gate CI with a hosted API.',
+    'LockLint — Catch dangerous Postgres migrations before they lock production',
+    'Free, open-source, private Postgres migration analyzer. Detect ACCESS EXCLUSIVE locks, table rewrites, and unsafe DDL, get safe rewrites, and gate CI with the CLI or GitHub Action.',
   );
 
   return (
@@ -112,14 +112,14 @@ export function LandingPage() {
           <div className="animate-fade-up">
             <span className="chip border-accent/20 bg-accent/5 text-accent">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-              Postgres migration safety
+              Free & open source · MIT
             </span>
             <h1 className="mt-5 text-balance text-4xl font-bold leading-[1.05] tracking-tight text-fg sm:text-5xl lg:text-[3.35rem]">
               Ship Postgres migrations without the <span className="text-accent">2 a.m. lockup.</span>
             </h1>
             <p className="mt-5 max-w-xl text-[15px] leading-7 text-muted sm:text-base">
               Paste a migration and see exactly which locks it takes, what it rewrites, and how to make it
-              safe. 30 lock-aware rules, safe multi-step rewrites, and zero database connection.
+              safe. {RULES.length} lock-aware rules, safe multi-step rewrites, and zero database connection.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <Link to="/analyzer" className="btn-primary">
@@ -127,7 +127,7 @@ export function LandingPage() {
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link to="/rules" className="btn-ghost">
-                Browse the 30 rules
+                Browse the {RULES.length} rules
               </Link>
             </div>
             <ul className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[11px] text-faint">
@@ -148,9 +148,9 @@ export function LandingPage() {
       <section className="border-b border-line/60 bg-surface/30">
         <div className="container-page grid grid-cols-2 gap-6 py-7 md:grid-cols-4">
           {[
-            ['30', 'lock-aware rules'],
+            [String(RULES.length), 'lock-aware rules'],
             ['0', 'database connections'],
-            ['3', 'CI output formats'],
+            ['3', 'machine output formats'],
             ['12–18', 'Postgres versions'],
           ].map(([value, label]) => (
             <div key={label}>
@@ -166,7 +166,7 @@ export function LandingPage() {
           <p className="eyebrow">The failure mode</p>
           <h2 className="section-heading mt-2">The dangerous part isn’t the SQL. It’s the lock.</h2>
           <p className="prose-migra mt-4">
-            Postgres DDL looks instant and behaves like a maintenance window. MigraSafe models what each
+            Postgres DDL looks instant and behaves like a maintenance window. LockLint models what each
             statement actually requests, so you find out before your users do.
           </p>
         </div>
@@ -212,13 +212,13 @@ export function LandingPage() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-xl">
             <p className="eyebrow">The rulebook</p>
-            <h2 className="section-heading mt-2">Thirty ways a migration can hurt you.</h2>
+            <h2 className="section-heading mt-2">{RULES.length} ways a migration can hurt you.</h2>
             <p className="prose-migra mt-4">
               Each rule has a stable ID, a severity, a lock explanation, and a safe pattern. Browse a few:
             </p>
           </div>
           <Link to="/rules" className="btn-ghost">
-            All 30 rules
+            All {RULES.length} rules
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
@@ -236,7 +236,7 @@ export function LandingPage() {
             <h2 className="section-heading mt-2">From migration to merge, in three steps.</h2>
             <ol className="mt-7 space-y-6">
               {[
-                ['Paste or send the SQL', 'The browser workbench analyzes locally. CI sends it to the authenticated API.'],
+                ['Paste or run the SQL', 'The browser workbench analyzes locally. CI runs the same engine through the CLI.'],
                 ['Read the lock report', 'Each finding shows the lock mode, the affected table, the risk, and the safe rewrite.'],
                 ['Gate the merge', 'Set failOn in your policy, upload SARIF to GitHub, and stop dangerous migrations automatically.'],
               ].map(([title, body], index) => (
@@ -260,8 +260,8 @@ export function LandingPage() {
               <span className="ml-2 font-mono text-[11px] text-faint">ci / migration-check</span>
             </div>
             <div className="space-y-3 p-4 font-mono text-[12px] leading-6">
-              <p className="text-faint">$ migrasafe check db/migrate/042_add_plan.sql</p>
-              <p className="text-fg">MigraSafe 0.1.0 · score 37/100 (F) · severe risk</p>
+              <p className="text-faint">$ locklint check db/migrate/042_add_plan.sql</p>
+              <p className="text-fg">LockLint 0.1.0 · score 37/100 (F) · severe risk</p>
               <p className="text-high">CRITICAL MS001 line 2 · users.plan</p>
               <p className="pl-4 text-muted">ADD COLUMN NOT NULL without a default scans every row under ACCESS EXCLUSIVE.</p>
               <p className="text-medium">MEDIUM MS019 line 2 · users.plan</p>
@@ -273,15 +273,29 @@ export function LandingPage() {
       </section>
 
       <section className="container-page py-16 sm:py-20">
-        <div className="mx-auto max-w-2xl text-center">
-          <p className="eyebrow">Pricing</p>
-          <h2 className="section-heading mt-2">Free to check. Paid to enforce.</h2>
-          <p className="prose-migra mt-4">
-            The analyzer is free forever. The CI gate is for teams who want the same answer on every pull
-            request, automatically.
+        <div className="mx-auto max-w-3xl text-center">
+          <p className="eyebrow">Open source</p>
+          <h2 className="section-heading mt-2">Free as in MIT.</h2>
+          <p className="prose-migra mx-auto mt-4 max-w-xl">
+            No paid tier, no hosted gate, no account. The engine, CLI, GitHub Action and this playground are
+            one MIT-licensed project you can run anywhere.
           </p>
+          <div className="mx-auto mt-8 grid max-w-2xl gap-3 text-left sm:grid-cols-3">
+            {[
+              ['npx locklint', 'Run the CLI without installing.'],
+              ['Engine as a library', 'Import @locklint/engine into your own tooling.'],
+              ['Fork & self-host', 'Deploy the static playground anywhere.'],
+            ].map(([title, body]) => (
+              <div key={title} className="card p-4">
+                <p className="font-mono text-xs font-bold text-accent">{title}</p>
+                <p className="mt-1.5 text-xs leading-6 text-muted">{body}</p>
+              </div>
+            ))}
+          </div>
+          <pre className="mx-auto mt-6 max-w-md overflow-x-auto rounded-xl border border-line bg-canvas px-4 py-3 text-left font-mono text-xs text-fg/90">
+            <span className="text-faint">$ </span>npx locklint check db/migrate
+          </pre>
         </div>
-        <PricingCards className="mt-10" />
       </section>
 
       <section className="border-t border-line/60 bg-surface/30">
@@ -290,8 +304,8 @@ export function LandingPage() {
             <p className="eyebrow">FAQ</p>
             <h2 className="section-heading mt-2">Questions, answered.</h2>
             <p className="prose-migra mt-4">
-              Still stuck? The <Link to="/docs" className="link">docs</Link> cover the API, CLI, policy and
-              deployment.
+              Still stuck? The <Link to="/docs" className="link">docs</Link> cover the CLI, policy, GitHub
+              Action and contributing.
             </p>
           </div>
           <Faq items={FAQS} />
@@ -317,6 +331,10 @@ export function LandingPage() {
               <Link to="/docs" className="btn-ghost">
                 Read the docs
               </Link>
+              <a href={REPO_URL} className="btn-ghost">
+                <Github className="h-4 w-4" />
+                Star on GitHub
+              </a>
             </div>
           </div>
         </div>

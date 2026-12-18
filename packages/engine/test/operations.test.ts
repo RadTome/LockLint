@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractAllOperations, isVolatileDefault, parseSql, splitTopLevel } from '@migrasafe/engine';
+import { extractAllOperations, isVolatileDefault, parseSql, splitTopLevel } from '@locklint/engine';
 
 function ops(sql: string) {
   return extractAllOperations(parseSql(sql));

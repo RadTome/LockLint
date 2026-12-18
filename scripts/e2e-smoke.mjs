@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'apps', 'web', 'dist');
-const SITE = 'https://migrasafe.dev';
+const SITE = (process.env.SITE_URL ?? 'https://radtome.github.io/LockLint').replace(/\/$/, '');
 
 const failures = [];
 let checks = 0;
@@ -95,7 +95,7 @@ try {
   const home = await fetch(`${origin}/`);
   const homeHtml = await home.text();
   check(home.status === 200, 'home returns 200', String(home.status));
-  check(homeHtml.includes('<title>MigraSafe'), 'home has the product title');
+  check(homeHtml.includes('<title>LockLint'), 'home has the product title');
   check(homeHtml.includes('name="description"'), 'home has meta description');
   check(homeHtml.includes('rel="canonical"'), 'home has canonical');
   check(homeHtml.includes('id="root"'), 'home has app root');
@@ -161,10 +161,10 @@ try {
 
   const robots = await (await fetch(`${origin}/robots.txt`)).text();
   check(robots.includes(`Sitemap: ${SITE}/sitemap.xml`), 'robots.txt references the sitemap');
-  check(robots.includes('Disallow: /account'), 'robots.txt excludes account');
+  check(robots.includes('Allow: /'), 'robots.txt allows crawling');
 
   const llms = await (await fetch(`${origin}/llms.txt`)).text();
-  check(llms.startsWith('# MigraSafe'), 'llms.txt has a title');
+  check(llms.startsWith('# LockLint'), 'llms.txt has a title');
   check((llms.match(/^- \[/gm) ?? []).length >= 60, 'llms.txt lists the guides');
 
   const guidesIndex = await fetch(`${origin}/guides/`);

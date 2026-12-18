@@ -4,6 +4,7 @@ import { parseSql } from './parser.js';
 import { applyPolicy, normalizePolicy } from './policy.js';
 import { evaluateRules } from './rules.js';
 import { countSeverities, scoreFindings } from './score.js';
+import { applySuppressions, extractIgnoreDirectives } from './suppress.js';
 import type {
   AnalysisReport,
   AnalysisSummary,
@@ -83,6 +84,8 @@ export function analyzeSql(sql: string, options: AnalyzeOptions = {}): AnalysisR
   if (options.includeInfo === false) {
     findings = findings.filter((f) => f.severity !== 'info');
   }
+
+  findings = applySuppressions(findings, statements, extractIgnoreDirectives(sql), options.suppress);
 
   const maxFindings = Math.max(1, Math.min(2000, options.maxFindings ?? 500));
   findings = findings.slice(0, maxFindings);

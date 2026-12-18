@@ -22,7 +22,7 @@ function lockLine(finding: Finding): string {
 export function formatMarkdown(report: AnalysisReport): string {
   const s = report.summary;
   const lines: string[] = [];
-  lines.push(`# MigraSafe report`, '');
+  lines.push(`# LockLint report`, '');
   lines.push(`**Score: ${s.score}/100 (${s.grade})** · ${s.estimatedRisk} risk · ${report.findings.length} findings`);
   lines.push('');
   lines.push(
@@ -68,7 +68,10 @@ const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
 };
 
 /** SARIF 2.1.0 output for GitHub code scanning and other CI consumers. */
-export function formatSarif(report: AnalysisReport): string {
+export function formatSarif(report: AnalysisReport, file = 'migration.sql'): string {
+  // GitHub code scanning matches artifact URIs against repo-relative paths, so
+  // callers should pass the migration path as it appears in the repository.
+  const uri = file.replace(/\\/g, '/').replace(/^\.\//, '');
   const usedRules = [...new Set(report.findings.map((f) => f.ruleId))]
     .map((id) => RULE_BY_ID.get(id))
     .filter((rule): rule is NonNullable<typeof rule> => Boolean(rule));
@@ -80,15 +83,15 @@ export function formatSarif(report: AnalysisReport): string {
       {
         tool: {
           driver: {
-            name: 'MigraSafe',
-            informationUri: 'https://migrasafe.dev',
+            name: 'LockLint',
+            informationUri: 'https://radtome.github.io/LockLint',
             version: report.engineVersion,
             rules: usedRules.map((rule) => ({
               id: rule.id,
               name: rule.title.replace(/\W+/g, ''),
               shortDescription: { text: rule.summary },
               fullDescription: { text: rule.why },
-              helpUri: `https://migrasafe.dev/guides/${rule.slug}/`,
+              helpUri: `https://radtome.github.io/LockLint/guides/${rule.slug}/`,
               defaultConfiguration: { level: SARIF_LEVEL[rule.severity] },
             })),
           },
@@ -100,7 +103,7 @@ export function formatSarif(report: AnalysisReport): string {
           locations: [
             {
               physicalLocation: {
-                artifactLocation: { uri: 'migration.sql' },
+                artifactLocation: { uri },
                 region: { startLine: Math.max(1, finding.line) },
               },
             },

@@ -16,8 +16,8 @@ describe('landing page', () => {
     expect(screen.getByRole('heading', { level: 1, name: /Ship Postgres migrations/ })).toBeInTheDocument();
     expect(screen.getByText('Live analyzer')).toBeInTheDocument();
     expect(screen.getByText('The dangerous part isn’t the SQL. It’s the lock.')).toBeInTheDocument();
-    expect(screen.getByText('Thirty ways a migration can hurt you.')).toBeInTheDocument();
-    expect(screen.getByText('Free to check. Paid to enforce.')).toBeInTheDocument();
+    expect(screen.getByText(/\d+ ways a migration can hurt you\./)).toBeInTheDocument();
+    expect(screen.getByText('Free as in MIT.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Scan your migration/ })).toHaveAttribute('href', '/analyzer');
   });
 

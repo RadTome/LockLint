@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { RuleDoc } from '@migrasafe/engine';
+import type { RuleDoc } from '@locklint/engine';
 import { SeverityBadge } from './SeverityBadge';
 
 export function RuleCard({ rule }: { rule: RuleDoc }) {

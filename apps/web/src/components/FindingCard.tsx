@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Finding } from '@migrasafe/engine';
+import type { Finding } from '@locklint/engine';
 import { CodeBlock } from './CodeBlock';
 import { SeverityBadge } from './SeverityBadge';
 import { SEVERITY_DOT } from '../lib/format';

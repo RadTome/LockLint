@@ -1,7 +1,8 @@
 {
-  "name": "@migrasafe/engine",
+  "name": "@locklint/engine",
   "version": "0.1.0",
-  "description": "Lock-aware Postgres migration analysis engine.",
+  "description": "Lock-aware Postgres migration analysis engine: parser, lock model, 30 rules, policy, scoring, rewrites and SARIF.",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,6 +13,19 @@
     }
   },
   "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RadToMe/LockLint.git",
+    "directory": "packages/engine"
+  },
+  "homepage": "https://radtome.github.io/LockLint",
+  "keywords": ["postgres", "postgresql", "migration", "sql", "linter", "static-analysis"],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"

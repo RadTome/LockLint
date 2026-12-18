@@ -1,31 +1,38 @@
 import { Link } from 'react-router-dom';
 import { Logo } from './Logo';
+import { REPO_URL } from '../lib/site';
 
-const COLUMNS = [
+interface FooterLink {
+  label: string;
+  to?: string;
+  href?: string;
+}
+
+const COLUMNS: Array<{ title: string; links: FooterLink[] }> = [
   {
     title: 'Product',
     links: [
       { to: '/analyzer', label: 'Migration analyzer' },
       { to: '/rules', label: 'Rule catalog' },
-      { to: '/pricing', label: 'Pricing' },
-      { to: '/account', label: 'Account' },
+      { to: '/docs', label: 'Documentation' },
     ],
   },
   {
     title: 'Developers',
     links: [
-      { to: '/docs', label: 'API & CLI docs' },
+      { to: '/docs#cli', label: 'CLI' },
       { to: '/docs#github-action', label: 'GitHub Action' },
       { to: '/docs#policy', label: 'Policy config' },
       { to: '/rules', label: 'Lock reference' },
     ],
   },
   {
-    title: 'Company',
+    title: 'Project',
     links: [
       { to: '/privacy', label: 'Privacy' },
       { to: '/terms', label: 'Terms' },
-      { to: '/docs#support', label: 'Support' },
+      { href: `${REPO_URL}/blob/main/LICENSE`, label: 'MIT license' },
+      { href: `${REPO_URL}/blob/main/CONTRIBUTING.md`, label: 'Contributing' },
     ],
   },
 ];
@@ -37,10 +44,9 @@ export function Footer() {
         <div>
           <Logo />
           <p className="mt-4 max-w-xs text-sm leading-6 text-muted">
-            Lock-aware static analysis for Postgres migrations. Your SQL stays in your browser unless you
-            choose the CI API.
+            Free, open-source, lock-aware static analysis for Postgres migrations. MIT licensed.
           </p>
-          <p className="mt-5 text-xs text-faint">No database connection. No customer SQL stored.</p>
+          <p className="mt-5 text-xs text-faint">No database connection. Your SQL never leaves the page.</p>
         </div>
         {COLUMNS.map((column) => (
           <div key={column.title}>
@@ -48,9 +54,15 @@ export function Footer() {
             <ul className="mt-4 space-y-2.5">
               {column.links.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.to} className="text-sm text-muted transition hover:text-fg">
-                    {link.label}
-                  </Link>
+                  {link.href ? (
+                    <a href={link.href} className="text-sm text-muted transition hover:text-fg">
+                      {link.label}
+                    </a>
+                  ) : (
+                    <Link to={link.to!} className="text-sm text-muted transition hover:text-fg">
+                      {link.label}
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>
@@ -59,8 +71,8 @@ export function Footer() {
       </div>
       <div className="border-t border-line/70">
         <div className="container-page flex flex-col gap-2 py-5 text-xs text-faint sm:flex-row sm:items-center sm:justify-between">
-          <p>© {new Date().getFullYear()} MigraSafe. Built for people who are on call.</p>
-          <p className="font-mono">Postgres 12–18 · deterministic · zero infrastructure</p>
+          <p>© {new Date().getFullYear()} LockLint. Built for people who are on call.</p>
+          <p className="font-mono">Postgres 12–18 · deterministic · MIT</p>
         </div>
       </div>
     </footer>

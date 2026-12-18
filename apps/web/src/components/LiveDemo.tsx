@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { analyzeSql } from '@migrasafe/engine';
+import { analyzeSql } from '@locklint/engine';
 import { SAMPLES } from '../lib/samples';
 import { encodeState } from '../lib/share';
 import { ScoreGauge } from './ScoreGauge';

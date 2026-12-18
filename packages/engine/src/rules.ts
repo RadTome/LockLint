@@ -254,6 +254,15 @@ export function evaluateRules(context: RuleContext): Finding[] {
             op,
             `${op.details.vacuumFull ? 'VACUUM FULL' : 'CLUSTER'} rewrites ${op.table ?? 'the table'} under ACCESS EXCLUSIVE.`,
           );
+        } else if (op.details.refreshMatview) {
+          add(
+            'MS032',
+            op,
+            op.details.concurrently
+              ? `REFRESH MATERIALIZED VIEW CONCURRENTLY still takes an EXCLUSIVE lock on ${op.table ?? 'the view'} and scans it fully; it can run long on large views.`
+              : `REFRESH MATERIALIZED VIEW takes ACCESS EXCLUSIVE on ${op.table ?? 'the view'}: readers and writers wait for the entire refresh.`,
+            op.details.concurrently ? { severity: 'medium' } : {},
+          );
         } else if (/^reindex\b/i.test(op.raw) && !op.details.concurrently) {
           add(
             'MS018',
@@ -289,6 +298,20 @@ export function evaluateRules(context: RuleContext): Finding[] {
         }
         break;
       case 'alter_table_other':
+        if (op.details.explicitLock) {
+          add(
+            'MS031',
+            op,
+            `LOCK TABLE IN ${op.details.explicitLock} MODE waits behind every conflicting query and blocks everything queued behind it until the transaction ends.`,
+          );
+        }
+        if (op.details.setLogged) {
+          add(
+            'MS034',
+            op,
+            `ALTER TABLE ... SET ${op.details.setLogged.toUpperCase()} rewrites ${op.table ?? 'the table'} and every index under ACCESS EXCLUSIVE.`,
+          );
+        }
         if (op.details.setTablespace) {
           add(
             'MS023',
@@ -311,13 +334,14 @@ export function evaluateRules(context: RuleContext): Finding[] {
   if (!hasLockTimeout && dangerous) {
     const op = operations.find((o) => o.statementIndex === dangerous.statementIndex);
     if (op) {
+      const statementSql = statements[op.statementIndex]?.normalized ?? op.raw;
       add(
         'MS019',
         op,
         'This migration requests strong locks but does not set lock_timeout, so it can queue behind a long query and block everything behind it.',
         {
           severity: 'medium',
-          rewrite: `SET lock_timeout = '5s';\nSET statement_timeout = '0';\n${op.raw}`,
+          rewrite: `SET lock_timeout = '5s';\nSET statement_timeout = '0';\n${statementSql};`,
         },
       );
     }
@@ -343,6 +367,31 @@ export function evaluateRules(context: RuleContext): Finding[] {
         blocking[0]!,
         `This transaction contains ${blocking.length} blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.`,
       );
+    }
+  }
+
+  // MS033: ALTER TYPE ... ADD VALUE inside a transaction on Postgres < 12.
+  if (postgresVersion < 12) {
+    for (const statement of statements) {
+      if (
+        statement.inTransaction &&
+        /^alter\s+type\b/i.test(statement.normalized) &&
+        /\badd\s+value\b/i.test(statement.normalized)
+      ) {
+        add(
+          'MS033',
+          {
+            statementIndex: statement.index,
+            line: statement.startLine,
+            kind: 'other',
+            raw: statement.raw,
+            table: statement.objectName,
+            inTransaction: true,
+            details: {},
+          },
+          'ALTER TYPE ... ADD VALUE cannot run inside a transaction block on Postgres 11 and older; the migration fails unless the runner commits first.',
+        );
+      }
     }
   }
 

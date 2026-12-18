@@ -298,6 +298,9 @@ export function commandLabel(normalized: string): string {
   if (/^create\s+extension\b/.test(s)) return 'CREATE EXTENSION';
   if (/^create\s+(?:or\s+replace\s+)?function\b/.test(s)) return 'CREATE FUNCTION';
   if (/^create\s+(?:or\s+replace\s+)?view\b/.test(s)) return 'CREATE VIEW';
+  if (/^refresh\s+materialized\s+view\b/.test(s)) return 'REFRESH MATERIALIZED VIEW';
+  if (/^lock\s+table?\b/.test(s)) return 'LOCK TABLE';
+  if (/^alter\s+type\b/.test(s)) return 'ALTER TYPE';
   if (/^insert\s+into\b/.test(s)) return 'INSERT';
   if (/^delete\s+from\b/.test(s)) return 'DELETE';
   if (/^update\b/.test(s)) return 'UPDATE';
@@ -332,6 +335,10 @@ function objectForStatement(normalized: string): string | undefined {
   if (/^create\\s+extension\b/.test(lower)) {
     return matchIdent(s, new RegExp(`extension\\s+(?:if\\s+not\\s+exists\\s+)?(${QUALIFIED_IDENT})`, 'i'));
   }
+  if (/^refresh\s+materialized\s+view\b/.test(lower)) {
+    return matchIdent(s, new RegExp(`refresh\\s+materialized\\s+view(?:\\s+concurrently)?\\s+(${QUALIFIED_IDENT})`, 'i'));
+  }
+  if (/^lock\s+table?\b/.test(lower)) return tableAfter(s, 'lock(?:\\s+table)?');
   return undefined;
 }
 

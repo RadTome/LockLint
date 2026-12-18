@@ -1,0 +1,8 @@
+node_modules
+**/dist
+apps/web/public/guides
+apps/web/public/sitemap.xml
+apps/web/public/robots.txt
+apps/web/public/llms.txt
+.git
+.github

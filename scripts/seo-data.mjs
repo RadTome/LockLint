@@ -38,8 +38,8 @@ CREATE INDEX CONCURRENTLY "User_plan_idx" ON "User"("plan");`,
         a: 'On PostgreSQL each migration is applied in a transaction by default. Concurrent index operations cannot run inside one, so split them into a separate non-transactional step.',
       },
       {
-        q: 'Can MigraSafe analyze Prisma schema files?',
-        a: 'No. It analyzes the SQL migrations Prisma generates. Paste migration.sql into the analyzer or send it to the API.',
+        q: 'Can LockLint analyze Prisma schema files?',
+        a: 'No. It analyzes the SQL migrations Prisma generates. Paste migration.sql into the analyzer or run it through the CLI.',
       },
       {
         q: 'Is adding a nullable column safe?',
@@ -87,14 +87,14 @@ ALTER TABLE "app_user" ALTER COLUMN "plan" SET NOT NULL;`,
       },
       {
         q: 'How do I check a Django migration before merging?',
-        a: 'Run sqlmigrate to print the SQL, then paste it into the MigraSafe analyzer. It reports locks, rewrites and safe rewrites.',
+        a: 'Run sqlmigrate to print the SQL, then paste it into the LockLint analyzer. It reports locks, rewrites and safe rewrites.',
       },
     ],
   },
   {
     slug: 'rails-strong-migrations-alternative',
     title: 'strong_migrations alternative for Postgres teams',
-    description: 'strong_migrations is Rails-specific. Compare it with MigraSafe: browser analysis, safe rewrites, SARIF and a hosted CI gate for any language.',
+    description: 'strong_migrations is Rails-specific. Compare it with LockLint: browser analysis, safe rewrites, SARIF and a CI-ready CLI for any language.',
     intro:
       'strong_migrations is a well-known Rails gem that catches dangerous ActiveRecord migrations. If your stack is Rails, it is a good safety net. If you have Rails plus Go services, raw SQL, Prisma, Django or a data team, you need a checker that sees every migration file, not only ActiveRecord.',
     ruleIds: ['MS001', 'MS005', 'MS007', 'MS019'],
@@ -111,7 +111,7 @@ ALTER TABLE "users" ALTER COLUMN "plan" SET NOT NULL;
 -- separate, non-transactional migration:
 CREATE INDEX CONCURRENTLY "index_users_on_plan" ON "users" ("plan");`,
     whatHappens:
-      'Both tools flag the same class of danger because the database behaves the same way. MigraSafe adds a language-agnostic CLI/API, explainable lock metadata, generated multi-step rewrites and SARIF output for GitHub code scanning.',
+      'Both tools flag the same class of danger because the database behaves the same way. LockLint adds a language-agnostic CLI, explainable lock metadata, generated multi-step rewrites and SARIF output for GitHub code scanning.',
     checklist: [
       'Keep strong_migrations if you are a Rails shop; add a gate for non-Rails migrations.',
       'Run one checker over every .sql file in the repository, not just ORM output.',
@@ -120,15 +120,15 @@ CREATE INDEX CONCURRENTLY "index_users_on_plan" ON "users" ("plan");`,
     ],
     faqs: [
       {
-        q: 'Is MigraSafe a drop-in replacement for strong_migrations?',
-        a: 'Not exactly. strong_migrations hooks into ActiveRecord. MigraSafe analyzes SQL text from any source, via browser, CLI or API.',
+        q: 'Is LockLint a drop-in replacement for strong_migrations?',
+        a: 'Not exactly. strong_migrations hooks into ActiveRecord. LockLint analyzes SQL text from any source, via browser or CLI.',
       },
       {
         q: 'Can I use both?',
-        a: 'Yes. They operate at different layers: strong_migrations at Rails migration time, MigraSafe on the SQL artifact in CI.',
+        a: 'Yes. They operate at different layers: strong_migrations at Rails migration time, LockLint on the SQL artifact in CI.',
       },
       {
-        q: 'Does MigraSafe connect to my database?',
+        q: 'Does LockLint connect to my database?',
         a: 'No. It is static analysis only: no connection string, no schema upload, no SQL execution.',
       },
     ],
@@ -169,8 +169,8 @@ CREATE INDEX CONCURRENTLY idx_orders_total ON orders (total);`,
         a: 'Views, functions and grants. Keep table DDL in versioned migrations where ordering is explicit.',
       },
       {
-        q: 'How do I add MigraSafe to a Flyway pipeline?',
-        a: 'Run the CLI over each migration file before flyway migrate, or call the hosted API and fail the job when summary.passesPolicy is false.',
+        q: 'How do I add LockLint to a Flyway pipeline?',
+        a: 'Run the CLI over each migration file before flyway migrate and fail the job when the policy gate exits non-zero.',
       },
     ],
   },
@@ -204,7 +204,7 @@ CREATE INDEX CONCURRENTLY idx_invoices_total ON invoices (total);`,
         a: 'The changeset runs inside a transaction unless runInTransaction is false. Concurrent index creation cannot run in a transaction block.',
       },
       {
-        q: 'Can MigraSafe analyze Liquibase XML?',
+        q: 'Can LockLint analyze Liquibase XML?',
         a: 'Not directly. Use Liquibase update-sql to render the SQL, then analyze that output.',
       },
       {
@@ -288,7 +288,7 @@ CREATE INDEX CONCURRENTLY "users_plan" ON "Users" ("plan");`,
         a: 'Without a default, Postgres scans every row. With a constant default on Postgres 11+, it is metadata-only but still takes a brief exclusive lock.',
       },
       {
-        q: 'Can MigraSafe check queryInterface JavaScript?',
+        q: 'Can LockLint check queryInterface JavaScript?',
         a: 'No. It analyzes the SQL. Log or render the migration SQL and analyze that.',
       },
     ],
@@ -906,9 +906,9 @@ VACUUM users;`,
   {
     slug: 'squawk-alternative',
     title: 'Squawk alternative: browser-first Postgres migration analysis',
-    description: 'Compare Squawk, the Rust Postgres migration linter, with MigraSafe: interactive browser workbench, generated rewrites, SARIF and a hosted CI API.',
+    description: 'Compare Squawk, the Rust Postgres migration linter, with LockLint: interactive browser workbench, generated rewrites, SARIF and a CI-ready CLI.',
     intro:
-      'Squawk is a respected Rust linter for Postgres migrations. It is fast, scriptable and CI-friendly. MigraSafe targets a different workflow: an interactive browser workbench that explains locks and generates safe multi-step SQL, plus a hosted API for teams that do not want to run infrastructure.',
+      'Squawk is a respected Rust linter for Postgres migrations. It is fast, scriptable and CI-friendly. LockLint targets a different workflow: an interactive browser workbench that explains locks and generates safe multi-step SQL, plus a CLI with SARIF output for CI.',
     ruleIds: ['MS001', 'MS005', 'MS006', 'MS007'],
     badSql: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;',
     goodSql: `ALTER TABLE users ADD COLUMN plan text;
@@ -926,8 +926,8 @@ ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`,
     ],
     faqs: [
       {
-        q: 'Is MigraSafe better than Squawk?',
-        a: 'They overlap. Squawk is a mature CLI linter; MigraSafe adds a browser workbench, generated rewrites, scoring and a managed API. Use whichever removes friction from your process.',
+        q: 'Is LockLint better than Squawk?',
+        a: 'They overlap. Squawk is a mature CLI linter; LockLint adds a browser workbench, generated rewrites, scoring and CI integration. Use whichever removes friction from your process.',
       },
       {
         q: 'Can I migrate my Squawk rules?',
@@ -963,8 +963,8 @@ ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`,
     ],
     faqs: [
       {
-        q: 'Does MigraSafe replace strong_migrations?',
-        a: 'No. It complements it at the SQL artifact level. strong_migrations can block at development time; MigraSafe can gate any migration in CI.',
+        q: 'Does LockLint replace strong_migrations?',
+        a: 'No. It complements it at the SQL artifact level. strong_migrations can block at development time; LockLint can gate any migration in CI.',
       },
       {
         q: 'Is strong_migrations only for Rails?',
@@ -1004,7 +1004,7 @@ ALTER TABLE events VALIDATE CONSTRAINT events_user_fk;`,
     faqs: [
       {
         q: 'Can a linter know my table size?',
-        a: 'Not from SQL alone. MigraSafe takes a size hint and escalates severity; it never claims exact durations.',
+        a: 'Not from SQL alone. LockLint takes a size hint and escalates severity; it never claims exact durations.',
       },
       {
         q: 'Should linting run pre-commit or CI?',
@@ -1021,7 +1021,7 @@ ALTER TABLE events VALIDATE CONSTRAINT events_user_fk;`,
     title: 'GitHub Action for Postgres migration safety',
     description: 'A complete GitHub Actions recipe to lint every Postgres migration, upload SARIF to code scanning, and fail the PR on high-risk DDL.',
     intro:
-      'A pull request is the right place to catch a dangerous migration: cheap to fix, before the lock is real. This recipe runs the MigraSafe CLI over every SQL file, emits SARIF, uploads it to GitHub code scanning, and preserves a failing exit code.',
+      'A pull request is the right place to catch a dangerous migration: cheap to fix, before the lock is real. This recipe runs the LockLint CLI over every SQL file, emits SARIF, uploads it to GitHub code scanning, and preserves a failing exit code.',
     ruleIds: ['MS001', 'MS005', 'MS006', 'MS019'],
     badSql: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;',
     goodSql: `ALTER TABLE users ADD COLUMN plan text;
@@ -1040,7 +1040,7 @@ ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`,
     faqs: [
       {
         q: 'Do I need an API key for the Action?',
-        a: 'No if you run the CLI locally in the runner. Use the hosted API if you want central policy and quotas.',
+        a: 'No. The Action and CLI run the engine locally in the runner; there is no hosted service and no key.',
       },
       {
         q: 'Why does my loop exit 0 after failures?',
@@ -1090,7 +1090,7 @@ ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`,
         a: 'Prefer it, but a destructive change may not be truly reversible. Backups matter more than a fake down migration.',
       },
       {
-        q: 'Can MigraSafe check this automatically?',
+        q: 'Can LockLint check this automatically?',
         a: 'Most of it, yes: the analyzer covers lock modes, rewrites, index concurrency, constraints, backfills and lock timeout hygiene.',
       },
     ],

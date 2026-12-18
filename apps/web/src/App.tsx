@@ -1,13 +1,10 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { AccountPage } from './pages/AccountPage';
 import { AnalyzerPage } from './pages/AnalyzerPage';
-import { CheckoutSuccessPage } from './pages/CheckoutSuccessPage';
 import { DocsPage } from './pages/DocsPage';
 import { LandingPage } from './pages/LandingPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { PricingPage } from './pages/PricingPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { RuleDetailPage } from './pages/RuleDetailPage';
 import { RulesPage } from './pages/RulesPage';
@@ -29,10 +26,7 @@ export function AppRoutes() {
         <Route path="analyzer" element={<AnalyzerPage />} />
         <Route path="rules" element={<RulesPage />} />
         <Route path="rules/:slug" element={<RuleDetailPage />} />
-        <Route path="pricing" element={<PricingPage />} />
         <Route path="docs" element={<DocsPage />} />
-        <Route path="account" element={<AccountPage />} />
-        <Route path="checkout/success" element={<CheckoutSuccessPage />} />
         <Route path="privacy" element={<PrivacyPage />} />
         <Route path="terms" element={<TermsPage />} />
         <Route path="*" element={<NotFoundPage />} />
@@ -42,8 +36,9 @@ export function AppRoutes() {
 }
 
 export function App() {
+  const basename = import.meta.env.BASE_URL.replace(/\/$/, '') || '/';
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={basename}>
       <ScrollToTop />
       <AppRoutes />
     </BrowserRouter>

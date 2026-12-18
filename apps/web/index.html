@@ -4,30 +4,38 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#07080a" />
-    <title>MigraSafe — Catch dangerous Postgres migrations before they lock production</title>
+    <title>LockLint — Catch dangerous Postgres migrations before they lock production</title>
     <meta
       name="description"
-      content="Free, private Postgres migration analyzer. Detect ACCESS EXCLUSIVE locks, table rewrites, and unsafe DDL, get safe rewrites, and gate CI with a hosted API."
+      content="Free, open-source, private Postgres migration analyzer. Detect ACCESS EXCLUSIVE locks, table rewrites, and unsafe DDL, get safe rewrites, and gate CI with the CLI or GitHub Action."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="MigraSafe" />
-    <meta property="og:title" content="MigraSafe — Postgres migration safety analyzer" />
+    <meta property="og:site_name" content="LockLint" />
+    <meta property="og:title" content="LockLint — Postgres migration safety analyzer" />
     <meta
       property="og:description"
-      content="Catch the migration that will lock your database before it merges. 30 lock-aware rules, safe rewrites, and a CI gate."
+      content="Catch the migration that will lock your database before it merges. Lock-aware rules, safe rewrites, and CI-ready SARIF output."
     />
-    <meta property="og:url" content="https://migrasafe.dev/" />
+    <meta property="og:url" content="%SITE_URL%/" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="MigraSafe — Postgres migration safety analyzer" />
+    <meta name="twitter:title" content="LockLint — Postgres migration safety analyzer" />
     <meta
       name="twitter:description"
       content="Catch the migration that will lock your database before it merges."
     />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="canonical" href="https://migrasafe.dev/" />
+    <link rel="canonical" href="%SITE_URL%/" />
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <h1>LockLint</h1>
+      <p>
+        Lock-aware static analysis for Postgres migrations. The interactive analyzer needs JavaScript, but the
+        guide library is plain HTML:
+        <a href="/guides/">Postgres migration safety guides</a>.
+      </p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,42 +1,51 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/run.js';
 import type { CliIO } from '../src/run.js';
+import { normalizePath, parseBaseline } from '../src/baseline.js';
+import { RULES } from '@locklint/engine';
 
 let dir: string;
+let migrations: string;
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'migrasafe-cli-'));
+  dir = await mkdtemp(join(tmpdir(), 'locklint-cli-'));
+  migrations = join(dir, 'migrations');
+  await mkdir(migrations, { recursive: true });
   await writeFile(join(dir, 'safe.sql'), 'ALTER TABLE users ADD COLUMN bio text;\n');
   await writeFile(join(dir, 'danger.sql'), 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
   await writeFile(join(dir, 'info.sql'), "ALTER TABLE users ADD COLUMN plan text NOT NULL DEFAULT 'free';\n");
   await writeFile(join(dir, 'policy.json'), JSON.stringify({ failOn: 'high', rules: { MS001: 'off', MS019: 'off' } }));
+  await writeFile(join(migrations, '001_ok.sql'), 'ALTER TABLE users ADD COLUMN bio text;\n');
+  await writeFile(join(migrations, '002_bad.sql'), 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
 });
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function capture(): { io: CliIO; out: string[]; err: string[] } {
+function capture(overrides: Partial<CliIO> = {}): { io: CliIO; out: string[]; err: string[] } {
   const out: string[] = [];
   const err: string[] = [];
   return {
-    io: { out: (s) => out.push(s), err: (s) => err.push(s), readFile: (p) => readFile(p, 'utf8') },
+    io: { out: (s) => out.push(s), err: (s) => err.push(s), readFile: (p) => readFile(p, 'utf8'), ...overrides },
     out,
     err,
   };
 }
 
-async function run(args: string[]): Promise<{ code: number; out: string; err: string }> {
-  const c = capture();
+async function run(
+  args: string[],
+  overrides: Partial<CliIO> = {},
+): Promise<{ code: number; out: string; err: string }> {
+  const c = capture(overrides);
   const code = await main(args, c.io);
   return { code, out: c.out.join('\n'), err: c.err.join('\n') };
 }
 
-describe('migrasafe CLI', () => {
+describe('locklint CLI', () => {
   it('prints help and version', async () => {
     const help = await run([]);
     expect(help.code).toBe(0);
@@ -47,9 +56,9 @@ describe('migrasafe CLI', () => {
   it('lists all rules', async () => {
     const result = await run(['rules']);
     expect(result.code).toBe(0);
-    expect(result.out.split('\n')).toHaveLength(30);
+    expect(result.out.split('\n')).toHaveLength(RULES.length);
     expect(result.out).toContain('MS001');
-    expect(result.out).toContain('MS030');
+    expect(result.out).toContain('MS034');
   });
 
   it('passes a safe migration', async () => {
@@ -83,10 +92,109 @@ describe('migrasafe CLI', () => {
     expect(report.summary.passesPolicy).toBe(false);
 
     const md = await run(['check', join(dir, 'danger.sql'), '--format=markdown']);
-    expect(md.out).toContain('# MigraSafe report');
+    expect(md.out).toContain('# LockLint report');
 
     const sarif = await run(['check', join(dir, 'danger.sql'), '--format', 'sarif']);
     expect((JSON.parse(sarif.out) as { version: string }).version).toBe('2.1.0');
+    expect(sarif.out).toContain('danger.sql');
+  });
+
+  it('outputs GitHub annotations', async () => {
+    const result = await run(['check', join(dir, 'danger.sql'), '--format', 'github']);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('::error file=');
+    expect(result.out).toContain('title=MS001');
+    expect(result.out).toContain('::notice title=LockLint::');
+  });
+
+  it('checks multiple files and directories', async () => {
+    const multi = await run(['check', join(dir, 'safe.sql'), join(dir, 'danger.sql')]);
+    expect(multi.code).toBe(1);
+    expect(multi.out).toContain('── ');
+    expect(multi.out).toContain('danger.sql');
+
+    const fromDir = await run(['check', migrations, '--format', 'json']);
+    expect(fromDir.code).toBe(1);
+    const payload = JSON.parse(fromDir.out) as { files: Array<{ file: string; report: { findings: unknown[] } }> };
+    expect(payload.files).toHaveLength(2);
+
+    const sarif = JSON.parse((await run(['check', migrations, '--format', 'sarif'])).out) as {
+      runs: Array<{ results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }>;
+    };
+    expect(sarif.runs).toHaveLength(2);
+    const uris = sarif.runs.flatMap((r) => r.results.map((x) => x.locations[0]?.physicalLocation.artifactLocation.uri));
+    expect(uris.some((uri) => uri?.endsWith('002_bad.sql'))).toBe(true);
+
+    const quiet = await run(['check', migrations, '--quiet']);
+    expect(quiet.out).toMatch(/^FAIL · 2 files · \d+ findings · worst score \d+\/100$/);
+  });
+
+  it('writes and applies a baseline', async () => {
+    const baselinePath = join(dir, 'baseline.json');
+    const written = await run(['check', join(dir, 'danger.sql'), '--write-baseline', baselinePath]);
+    expect(written.code).toBe(0);
+    expect(written.out).toContain('Baseline written');
+
+    const baseline = parseBaseline(await readFile(baselinePath, 'utf8'));
+    const entries = baseline.files[normalizePath(join(dir, 'danger.sql'))] ?? [];
+    expect(entries.map((entry) => entry.ruleId)).toContain('MS001');
+
+    const checked = await run(['check', join(dir, 'danger.sql'), '--baseline', baselinePath]);
+    expect(checked.code).toBe(0);
+  });
+
+  it('discovers .locklint.json and respects --no-config', async () => {
+    const readFileOverride = (path: string) =>
+      path === '.locklint.json' ? Promise.resolve('{"failOn":"never"}') : readFile(path, 'utf8');
+
+    expect((await run(['check', join(dir, 'danger.sql')], { readFile: readFileOverride })).code).toBe(0);
+    expect((await run(['check', join(dir, 'danger.sql'), '--no-config'], { readFile: readFileOverride })).code).toBe(1);
+  });
+
+  it('reads an explicit --config file', async () => {
+    const configPath = join(dir, 'locklint.json');
+    await writeFile(configPath, JSON.stringify({ failOn: 'never' }));
+    expect((await run(['check', join(dir, 'danger.sql'), '--config', configPath])).code).toBe(0);
+  });
+
+  it('supports inline suppression comments', async () => {
+    const file = join(dir, 'suppressed.sql');
+    await writeFile(file, '-- locklint:ignore-file all\nALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
+    const result = await run(['check', file]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('No findings');
+  });
+
+  it('explains a rule', async () => {
+    const result = await run(['explain', 'MS005']);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('MS005');
+    expect(result.out).toContain('Dangerous:');
+    expect(result.out).toContain('Safer:');
+    expect((await run(['explain', 'MS999'])).code).toBe(2);
+    expect((await run(['explain'])).code).toBe(2);
+  });
+
+  it('writes a project config with init', async () => {
+    const target = join(dir, 'project');
+    await mkdir(target, { recursive: true });
+    expect((await run(['init', target])).code).toBe(0);
+    const config = JSON.parse(await readFile(join(target, '.locklint.json'), 'utf8')) as {
+      failOn: string;
+      baseline: string;
+    };
+    expect(config.failOn).toBe('high');
+    expect(config.baseline).toBe('.locklint-baseline.json');
+    expect((await run(['init', target])).code).toBe(2);
+    expect((await run(['init', target, '--force'])).code).toBe(0);
+  });
+
+  it('reads a migration from stdin', async () => {
+    const result = await run(['check', '-'], {
+      readStdin: () => Promise.resolve('ALTER TABLE users ADD COLUMN plan text NOT NULL;'),
+    });
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('MS001');
   });
 
   it('prints rewrites with --fix', async () => {
@@ -110,7 +218,7 @@ describe('migrasafe CLI', () => {
     expect((await run(['check', join(dir, 'safe.sql'), '--pg', '99'])).code).toBe(2);
     expect((await run(['check', join(dir, 'safe.sql'), '--format', 'xml'])).code).toBe(2);
     expect((await run(['check', join(dir, 'safe.sql'), '--nope'])).code).toBe(2);
-    expect((await run(['check', join(dir, 'safe.sql'), join(dir, 'danger.sql')])).code).toBe(2);
+    expect((await run(['check', join(dir, 'safe.sql'), '--baseline', join(dir, 'missing-baseline.json')])).code).toBe(2);
     expect((await run(['unknown'])).code).toBe(2);
   });
 });

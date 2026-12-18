@@ -1,88 +1,245 @@
-# MigraSafe
+# LockLint
 
 **Catch the Postgres migration that will lock production before it merges.**
 
-MigraSafe is a lock-aware static analyzer for Postgres migrations. Paste SQL in the browser and get findings with lock modes, severity, a risk score, and safe multi-step rewrites. The same deterministic engine powers a CLI and a paid CI API.
+[![CI](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
+[![npm](https://img.shields.io/npm/v/locklint.svg)](https://www.npmjs.com/package/locklint)
+[![Postgres 12–18](https://img.shields.io/badge/postgres-12%E2%80%9318-336791.svg)](#)
 
-```
-┌──────────────── browser (free) ────────────────┐
-│ React + Vite + shared engine (runs locally)     │
-└────────────────────────────────────────────────┘
-┌──────────────── Cloudflare Worker ──────────────┐
-│ static assets + /api (licenses, quotas, Stripe) │
-│ KV: license hashes, usage, idempotency          │
-└────────────────────────────────────────────────┘
-```
+![LockLint](docs/banner.svg)
 
-## What is in the box
+**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Docs](https://radtome.github.io/LockLint/docs)**
 
-| Path | Purpose |
-| --- | --- |
-| `packages/engine` | Pure TS parser, 30 rules, lock model, policy, scoring, rewrites, Markdown/SARIF |
-| `packages/cli` | CI checker with `pretty/json/markdown/sarif` and exit codes |
-| `apps/web` | React 19 + Vite + Tailwind SPA, analyzer, pricing, account, docs |
-| `apps/api` | Cloudflare Worker: API-key auth, quotas, Stripe Checkout/webhooks, KV |
-| `scripts/generate-seo.mjs` | Builds 60 static guides, sitemap, robots and llms.txt |
-| `scripts/e2e-smoke.mjs` | Serves the production build and verifies 800+ deployment invariants |
+LockLint is a free, open-source, lock-aware static analyzer for Postgres migrations. Paste SQL in the browser playground and get findings with lock modes, severity, a risk score, and safe multi-step rewrites. The same deterministic engine powers a CLI, a GitHub Action, and a TypeScript library.
 
-Read the strategy and design: [`VENTURE_THESIS.md`](./VENTURE_THESIS.md), [`SPEC.md`](./SPEC.md), [`ACCEPTANCE.md`](./ACCEPTANCE.md), [`STATE.md`](./STATE.md), [`HUMAN_ACTIONS.md`](./HUMAN_ACTIONS.md).
+No database connection. No account. Your SQL never leaves your machine.
 
-## Quickstart
+```console
+$ locklint check db/migrate/042_add_plan.sql
 
-```bash
-npm install
-npm run build:engine   # engine dist is consumed by the CLI and SEO generator
-npm run seo            # optional for dev; generates static guides
-npm run dev            # http://localhost:5173
+LockLint 0.1.0  ·  score 45/100 (D)  ·  high risk
+2 statements · 3 findings (1 critical, 1 high, 1 medium, 0 low)
+Policy: FAIL (MS001, MS005)
+
+CRITICAL MS001  line 1 · users.plan
+  Adding users.plan as NOT NULL without a default forces a full-table check under ACCESS EXCLUSIVE.
+  Lock: ACCESS EXCLUSIVE (scan)
+  Fix: add the column nullable, backfill in batches, validate a CHECK, then SET NOT NULL.
+
+HIGH     MS005  line 2 · orders
+  CREATE INDEX on orders blocks writes for the entire index build.
+  Lock: SHARE (index_build)
+  Fix: -- Run outside a transaction block:
+    CREATE INDEX CONCURRENTLY idx_orders_customer ON orders (customer_id);
 ```
 
-Everything above needs no database, account or API key.
+Abridged output: every finding also includes the full generated rewrite when one exists.
 
-### Test and verify
+## Why
 
-```bash
-npm test          # 207 tests: engine, API, CLI, web
-npm run typecheck # all four workspaces
-npm run build     # engine → SEO → web → API typecheck → CLI
-npm run e2e       # serves apps/web/dist and checks every deployed page
-npm run verify    # all of the above in order
-```
+Postgres DDL is deceptively dangerous:
+
+- `ALTER TABLE ... ADD COLUMN ... NOT NULL` can scan (or rewrite) a huge table while holding `ACCESS EXCLUSIVE`.
+- A non-concurrent `CREATE INDEX` blocks writes for the entire build.
+- A foreign key takes a lock on *both* tables.
+
+These mistakes survive code review because the SQL looks fine. LockLint models what each statement actually locks, explains why it is dangerous, and generates the expand/backfill/contract SQL that is safe.
+
+### How it compares
+
+- **strong_migrations** is the Rails standard, but it only helps ActiveRecord. LockLint analyzes plain SQL from any ORM or migration tool.
+- **squawk** is a fast Postgres migration linter. LockLint adds a browser workbench, generated multi-step rewrites, risk scoring, baselines and SARIF.
+- **Atlas** is a declarative schema management platform. LockLint is a check you can add to an existing pipeline without adopting a new migration system.
+
+All are good tools; the difference is the workflow.
+
+## Quick start
+
+### Browser playground
+
+Open the analyzer, paste a migration, and read the report. It runs entirely in your browser. `npm run dev` serves it locally.
 
 ### CLI
 
 ```bash
-npm run build:cli
-node packages/cli/dist/cli.js check db/migrate/042_add_plan.sql
-node packages/cli/dist/cli.js check migration.sql --format sarif > migrasafe.sarif
-node packages/cli/dist/cli.js check migration.sql --size large --fail-on high
-node packages/cli/dist/cli.js rules
+npx locklint check db/migrate/042_add_plan.sql
 ```
 
-Exit codes: `0` passed, `1` policy failure, `2` usage/IO error.
-
-### API (local mocks included in tests)
-
-The Worker lives in `apps/api`. `wrangler.toml` contains placeholder KV ids; see [`HUMAN_ACTIONS.md`](./HUMAN_ACTIONS.md) for the exact Cloudflare and Stripe setup. The API is fully unit/integration tested against an in-memory KV and mocked Stripe, so product work does not block on external accounts.
+From this repository:
 
 ```bash
-cd apps/api
-npx wrangler dev   # requires Cloudflare login for real KV; tests need no account
+npm install
+npm run build:engine && npm run build:cli
+node packages/cli/dist/cli.js check migration.sql
 ```
 
-## Design constraints
+Options:
 
-- **Zero paid infrastructure required to operate:** Cloudflare free tier + Stripe transaction fees. No database server, no email provider, no auth SaaS, no LLM API.
-- **Private by construction:** the free analyzer is browser-only; the API never stores customer SQL.
-- **No support-heavy onboarding:** API keys are issued at checkout, billing is self-serve via Stripe, docs cover integration.
-- **Deterministic:** same SQL + options → same report. No clock or network in the engine.
+```bash
+locklint check db/migrate                          # every .sql file in a directory
+locklint check migration.sql --format json         # or markdown, sarif, github
+locklint check migration.sql --format sarif > locklint.sarif
+locklint check migration.sql --fail-on critical    # or never, high, medium, low, info
+locklint check migration.sql --pg 15 --size large  # Postgres version and table-size hint
+locklint check migration.sql --policy policy.json --fix
+locklint check db/migrate --baseline .locklint-baseline.json
+locklint check db/migrate --write-baseline .locklint-baseline.json
+locklint explain MS005                            # rule docs in the terminal
+locklint init db/migrate                          # write .locklint.json
+cat migration.sql | locklint check -               # read from stdin
+locklint rules                                    # list every rule
+```
 
-## Security notes
+Exit codes: `0` passed, `1` policy failure, `2` usage or IO error.
 
-- The analyzer never executes SQL and never connects to a database.
-- API keys are 192-bit random values, stored server-side only as SHA-256 hashes.
-- Stripe webhooks are verified with HMAC-SHA256, a 300s replay window and event-id idempotency.
-- Secrets belong in Wrangler secrets, never in the repository. `.env` is gitignored; `.env.example` has placeholders.
+### Docker and pre-commit
+
+```bash
+docker build -t locklint .
+docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate
+```
+
+With [pre-commit](https://pre-commit.com), add the hook to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/RadToMe/LockLint
+    rev: v1
+    hooks:
+      - id: locklint
+```
+
+### Configuration and suppression
+
+Drop a `.locklint.json` in the directory you run from (or pass `--config`). Generate a starter file with `locklint init [dir]`; editors validate it with [`locklint.schema.json`](locklint.schema.json):
+
+```json
+{
+  "failOn": "high",
+  "postgresVersion": 15,
+  "tableSizeHint": "large",
+  "rules": { "MS024": "off" },
+  "baseline": ".locklint-baseline.json"
+}
+```
+
+A baseline acknowledges existing findings so you can adopt LockLint without fixing everything first. Regenerate it with `--write-baseline` after intentional changes.
+
+Silence individual findings in SQL when a rule is a false positive:
+
+```sql
+-- locklint:ignore MS005
+CREATE INDEX idx_users_email ON users (email);
+
+-- locklint:ignore-next-line MS001, MS019
+ALTER TABLE users ADD COLUMN plan text NOT NULL;
+
+-- locklint:ignore-file all
+```
+
+### GitHub Action
+
+```yaml
+name: Migration safety
+on:
+  pull_request:
+    paths: ["db/**/*.sql"]
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  locklint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: RadToMe/LockLint@v1
+        with:
+          path: "db/migrate/*.sql"
+          fail-on: high
+          format: sarif
+          output: locklint.sarif
+          comment: true                     # post/update the Markdown report on the PR
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: locklint.sarif
+```
+
+The Action lives at the repository root, so any repository can consume it once this project is public:
+
+```yaml
+- uses: <owner>/<repo>@v1        # latest v1 release (recommended)
+- uses: <owner>/<repo>@v1.2.3    # or pin an exact tag
+- uses: <owner>/<repo>@<sha>     # or pin a commit
+```
+
+Tag a release with `git tag v1 && git push origin v1` (move the `v1` tag on every compatible release). A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs.
+
+> **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. Keep those steps in a separate `pull_request_target` workflow if you need them on fork PRs, or run the Action for log annotations only.
+
+The Action builds the CLI from the source at the pinned ref, so it always matches the version you reference (expect ~30s extra on the first run).
+
+### Engine as a library
+
+```ts
+import { analyzeSql } from '@locklint/engine';
+
+const report = analyzeSql(sql, { policy: { failOn: 'high' } });
+console.log(report.summary.score, report.findings);
+```
+
+## Rules
+
+34 lock-aware rules (`MS001`–`MS034`) cover rewrites, locking, data loss, constraints, indexes, partitions, transactions and more. Every rule has a stable ID, a severity, a lock explanation, a dangerous example and a safe pattern. Browse the catalog in the playground at `/rules`, or run `locklint rules`.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `packages/engine` | Pure TypeScript parser, rules, lock model, policy, scoring, rewrites, Markdown/SARIF |
+| `packages/cli` | CI checker with `pretty/json/markdown/sarif/github` output and exit codes |
+| `apps/web` | React + Vite playground, rule catalog, docs and static SEO guides |
+| `action.yml` | Composite GitHub Action (SARIF, PR comments) |
+| `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots and llms.txt |
+| `scripts/e2e-smoke.mjs` | Serves the production build and verifies the deployment artifacts |
+| `docs/` | README banner and the launch kit |
+
+## Development
+
+```bash
+npm install
+npm run dev        # playground at http://localhost:5173
+npm test           # engine, CLI and web tests
+npm run typecheck  # all workspaces
+npm run build      # engine → SEO → web → CLI
+npm run e2e        # checks the served production build
+npm run verify     # all of the above in order
+```
+
+Requires Node 20+.
+
+## Deployment
+
+The playground is a static site: run `npm run build` and serve `apps/web/dist` from any static host (Cloudflare Pages, Netlify, Vercel, GitHub Pages, S3). The SEO generator reads `SITE_URL` (default `https://radtome.github.io/LockLint`) for canonical URLs, the sitemap and robots.txt:
+
+```bash
+SITE_URL=https://example.com npm run build
+```
+
+For a subpath deployment (for example `https://you.github.io/locklint/`), set both `VITE_BASE=/locklint/` and `BASE_PATH=/locklint`, and `SITE_URL=https://you.github.io/locklint`. `VITE_SITE_URL` overrides the canonical/OG URL in the SPA shell (defaults to `https://radtome.github.io/LockLint`).
+
+A GitHub Pages workflow is included: enable Pages with **Source: GitHub Actions**, then push to `main`. It computes the base path automatically.
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a rule, a rewrite, or a guide. If you are preparing a launch, [docs/launch.md](docs/launch.md) has a checklist and ready-to-post copy.
+
+If LockLint saved you from a late-night lockup, a ⭐ on the repository helps other people find it.
 
 ## License
 
-Proprietary. All rights reserved.
+[MIT](LICENSE) © LockLint contributors.

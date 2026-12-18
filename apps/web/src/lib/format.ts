@@ -1,4 +1,4 @@
-import type { Severity } from '@migrasafe/engine';
+import type { Severity } from '@locklint/engine';
 
 export const SEVERITY_TEXT: Record<Severity, string> = {
   critical: 'text-critical',

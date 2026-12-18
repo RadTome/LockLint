@@ -1,5 +1,5 @@
 /**
- * Shared types for the MigraSafe analysis engine.
+ * Shared types for the LockLint analysis engine.
  *
  * The engine is a pure function over SQL text: it never executes SQL and never
  * touches a database. Reports are versioned so the API, CLI and UI can evolve
@@ -40,6 +40,15 @@ export interface PolicyConfig {
   tableSizeHint?: TableSizeHint;
 }
 
+export interface Suppression {
+  /** Rule id to silence, or "*" for every rule. */
+  ruleId: string;
+  /** Only suppress findings reported on this line. */
+  line?: number;
+  /** Only suppress findings for this statement index. */
+  statementIndex?: number;
+}
+
 export interface AnalyzeOptions {
   policy?: PolicyConfig;
   postgresVersion?: number;
@@ -48,6 +57,8 @@ export interface AnalyzeOptions {
   includeInfo?: boolean;
   /** Optional cap for very large inputs. Default 500. */
   maxFindings?: number;
+  /** Findings to silence programmatically, e.g. from a baseline file. */
+  suppress?: Suppression[];
 }
 
 export interface SqlStatement {
@@ -116,6 +127,12 @@ export interface OperationDetails {
   actionCount?: number;
   defaultExpression?: string;
   referencingTable?: string;
+  /** 'logged' or 'unlogged' for ALTER TABLE ... SET LOGGED/UNLOGGED. */
+  setLogged?: string;
+  /** True for REFRESH MATERIALIZED VIEW. */
+  refreshMatview?: boolean;
+  /** Explicit LOCK TABLE mode, e.g. "ACCESS EXCLUSIVE". */
+  explicitLock?: string;
 }
 
 export interface Operation {

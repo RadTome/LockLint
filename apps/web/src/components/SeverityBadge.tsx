@@ -1,4 +1,4 @@
-import type { Severity } from '@migrasafe/engine';
+import type { Severity } from '@locklint/engine';
 import { SEVERITY_BORDER, SEVERITY_DOT, SEVERITY_TEXT } from '../lib/format';
 
 export function SeverityBadge({ severity, className = '' }: { severity: Severity; className?: string }) {

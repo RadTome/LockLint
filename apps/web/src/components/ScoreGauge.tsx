@@ -1,4 +1,4 @@
-import type { Grade } from '@migrasafe/engine';
+import type { Grade } from '@locklint/engine';
 
 interface ScoreGaugeProps {
   score: number;

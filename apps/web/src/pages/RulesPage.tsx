@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import type { Severity } from '@migrasafe/engine';
-import { RULES } from '@migrasafe/engine';
+import type { Severity } from '@locklint/engine';
+import { RULES } from '@locklint/engine';
 import { RuleCard } from '../components/RuleCard';
 import { useMeta } from '../lib/useMeta';
 
@@ -8,8 +8,8 @@ const SEVERITIES: Array<Severity | 'all'> = ['all', 'critical', 'high', 'medium'
 
 export function RulesPage() {
   useMeta(
-    'Postgres migration rule catalog — MigraSafe',
-    'All 30 lock-aware rules for Postgres migrations: table rewrites, ACCESS EXCLUSIVE locks, foreign keys, indexes, backfills, renames, and more.',
+    'Postgres migration rule catalog — LockLint',
+    `All ${RULES.length} lock-aware rules for Postgres migrations: table rewrites, ACCESS EXCLUSIVE locks, foreign keys, indexes, backfills, renames, and more.`,
   );
   const [query, setQuery] = useState('');
   const [severity, setSeverity] = useState<Severity | 'all'>('all');
@@ -39,7 +39,7 @@ export function RulesPage() {
     <div className="container-page py-10">
       <div className="max-w-2xl">
         <p className="eyebrow">Rule catalog</p>
-        <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-fg sm:text-4xl">Thirty ways a migration can hurt you.</h1>
+        <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-fg sm:text-4xl">{RULES.length} ways a migration can hurt you.</h1>
         <p className="mt-3 text-sm leading-7 text-muted">
           Every rule is deterministic, documented, and tied to a Postgres lock behavior. Use the search to
           find your exact pattern, or filter by severity.

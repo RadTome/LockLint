@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Github } from './Icons';
 import { Logo } from './Logo';
+import { REPO_URL } from '../lib/site';
 
 const NAV = [
   { to: '/analyzer', label: 'Analyzer' },
   { to: '/rules', label: 'Rules' },
-  { to: '/pricing', label: 'Pricing' },
   { to: '/docs', label: 'Docs' },
 ];
 
@@ -37,9 +38,10 @@ export function Header() {
           ))}
         </nav>
         <div className="hidden items-center gap-2 md:flex">
-          <Link to="/account" className="btn-quiet">
-            Account
-          </Link>
+          <a href={REPO_URL} className="btn-quiet" aria-label="LockLint on GitHub">
+            <Github className="h-4 w-4" />
+            GitHub
+          </a>
           <Link to="/analyzer" className="btn-primary !py-2 !text-xs">
             Scan a migration
           </Link>
@@ -77,9 +79,9 @@ export function Header() {
                 {item.label}
               </NavLink>
             ))}
-            <Link to="/account" className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted hover:text-fg">
-              Account
-            </Link>
+            <a href={REPO_URL} className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted hover:text-fg">
+              GitHub
+            </a>
             <Link to="/analyzer" className="btn-primary mt-2">
               Scan a migration
             </Link>

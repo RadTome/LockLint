@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import type { Severity, TableSizeHint } from '@migrasafe/engine';
-import { analyzeSql, formatMarkdown, formatSarif } from '@migrasafe/engine';
+import type { Severity, TableSizeHint } from '@locklint/engine';
+import { analyzeSql, formatMarkdown, formatSarif, MAX_SQL_BYTES } from '@locklint/engine';
 import { CodeBlock } from '../components/CodeBlock';
 import { FindingCard } from '../components/FindingCard';
 import { ArrowRight, FileCode, Lock, ShieldCheck } from '../components/Icons';
@@ -33,7 +33,7 @@ function initialState(hash: string): AnalyzerState {
 
 export function AnalyzerPage() {
   useMeta(
-    'Migration Analyzer — MigraSafe',
+    'Migration Analyzer — LockLint',
     'Paste a Postgres migration and get lock-aware findings, a risk score, safe rewrites, and JSON/Markdown/SARIF reports. Runs entirely in your browser.',
   );
   const location = useLocation();
@@ -43,6 +43,20 @@ export function AnalyzerPage() {
   const [activeSample, setActiveSample] = useState<string | null>(SAMPLES[0]?.id ?? null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  async function loadFile(file: File): Promise<void> {
+    if (file.size > MAX_SQL_BYTES) {
+      setFileError(`${file.name} is larger than the ${Math.round(MAX_SQL_BYTES / 1024)} KB limit.`);
+      return;
+    }
+    setFileError(null);
+    setActiveSample(null);
+    setShareUrl(null);
+    update({ sql: await file.text() });
+  }
 
   useEffect(() => {
     if (!location.hash.startsWith('#s=')) return;
@@ -87,9 +101,9 @@ export function AnalyzerPage() {
   }
 
   function handleDownload() {
-    if (tab === 'json') downloadText('migrasafe-report.json', json, 'application/json');
-    else if (tab === 'sarif') downloadText('migrasafe-report.sarif', sarif, 'application/json');
-    else downloadText('migrasafe-report.md', markdown, 'text/markdown');
+    if (tab === 'json') downloadText('locklint-report.json', json, 'application/json');
+    else if (tab === 'sarif') downloadText('locklint-report.sarif', sarif, 'application/json');
+    else downloadText('locklint-report.md', markdown, 'text/markdown');
   }
 
   const bytes = new TextEncoder().encode(sql).length;
@@ -153,7 +167,20 @@ export function AnalyzerPage() {
       ) : null}
 
       <div className="mt-6 grid gap-5 xl:grid-cols-[1.18fr_0.82fr]">
-        <div className="card p-4">
+        <div
+          className={`card p-4 transition ${dragging ? 'ring-2 ring-accent/60' : ''}`}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragging(false);
+            const file = event.dataTransfer.files[0];
+            if (file) void loadFile(file);
+          }}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-fg">SQL input</span>
             <span className="text-[11px] text-faint">Local · never uploaded</span>
@@ -178,7 +205,27 @@ export function AnalyzerPage() {
                 {sample.name}
               </button>
             ))}
+            <button
+              type="button"
+              className="ml-auto rounded-md bg-surface-2 px-2 py-1 text-[11px] font-semibold text-muted transition hover:text-fg"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Upload .sql
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".sql,text/plain"
+              className="sr-only"
+              aria-label="Upload a migration file"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void loadFile(file);
+                event.target.value = '';
+              }}
+            />
           </div>
+          {fileError ? <p className="mt-2 text-[11px] text-critical">{fileError}</p> : null}
 
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <label>
@@ -310,15 +357,12 @@ export function AnalyzerPage() {
               <span className="text-xs font-bold uppercase tracking-wider">Put this in CI</span>
             </div>
             <p className="mt-2 text-xs leading-6 text-muted">
-              Run the same check on every pull request with the CLI or hosted API, upload SARIF, and fail
+              Run the same check on every pull request with the CLI or GitHub Action, upload SARIF, and fail
               the merge when your policy says so.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Link to="/docs" className="btn-ghost !py-2 !text-xs">
+              <Link to="/docs" className="btn-primary !py-2 !text-xs">
                 Integration docs
-              </Link>
-              <Link to="/pricing" className="btn-primary !py-2 !text-xs">
-                CI plans
               </Link>
             </div>
           </div>
@@ -436,9 +480,9 @@ export function AnalyzerPage() {
             </div>
           ) : null}
 
-          {tab === 'markdown' ? <CodeBlock code={markdown} title="migrasafe-report.md" maxHeight="560px" /> : null}
-          {tab === 'json' ? <CodeBlock code={json} title="migrasafe-report.json" language="json" maxHeight="560px" /> : null}
-          {tab === 'sarif' ? <CodeBlock code={sarif} title="migrasafe-report.sarif" language="json" maxHeight="560px" /> : null}
+          {tab === 'markdown' ? <CodeBlock code={markdown} title="locklint-report.md" maxHeight="560px" /> : null}
+          {tab === 'json' ? <CodeBlock code={json} title="locklint-report.json" language="json" maxHeight="560px" /> : null}
+          {tab === 'sarif' ? <CodeBlock code={sarif} title="locklint-report.sarif" language="json" maxHeight="560px" /> : null}
         </div>
       </div>
 
@@ -448,7 +492,7 @@ export function AnalyzerPage() {
           <div>
             <p className="text-sm font-bold text-fg">Want this on every pull request?</p>
             <p className="mt-1 text-xs leading-5 text-muted">
-              The CLI and hosted API return the same report, with policy exit codes and SARIF.
+              The CLI returns the same report, with policy exit codes and SARIF.
             </p>
           </div>
         </div>

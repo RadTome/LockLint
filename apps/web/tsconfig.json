@@ -5,7 +5,7 @@
     "noEmit": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@migrasafe/engine": ["../../packages/engine/src/index.ts"]
+      "@locklint/engine": ["../../packages/engine/src/index.ts"]
     }
   },
   "include": ["src", "test", "vite.config.ts"]

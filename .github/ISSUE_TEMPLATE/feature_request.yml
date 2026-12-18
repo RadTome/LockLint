@@ -1,0 +1,21 @@
+name: Feature request
+description: A new rule, rewrite, output format, or anything else.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: The migration hazard, workflow friction, or missing capability.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should LockLint do instead?
+  - type: textarea
+    id: sql
+    attributes:
+      label: Example SQL (if rule-related)
+      render: sql

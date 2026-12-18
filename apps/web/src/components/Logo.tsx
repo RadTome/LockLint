@@ -4,7 +4,7 @@ export function Logo({ className = '' }: { className?: string }) {
   return (
     <Link
       to="/"
-      aria-label="MigraSafe home"
+      aria-label="LockLint home"
       className={`group inline-flex items-center gap-2.5 ${className}`}
     >
       <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0" aria-hidden="true">

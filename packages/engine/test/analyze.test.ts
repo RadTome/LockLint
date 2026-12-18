@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql } from '@migrasafe/engine';
-import type { Finding } from '@migrasafe/engine';
-import { scoreFindings } from '@migrasafe/engine';
+import { analyzeSql } from '@locklint/engine';
+import type { Finding } from '@locklint/engine';
+import { scoreFindings } from '@locklint/engine';
 
 function finding(severity: Finding['severity'], statementIndex = 0): Finding {
   return {

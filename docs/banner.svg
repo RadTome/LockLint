@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="LockLint: catch the Postgres migration that will lock production before it merges">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07080a"/>
+      <stop offset="1" stop-color="#0b0e12"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.8" cy="0.1" r="0.8">
+      <stop offset="0" stop-color="#c8f56a" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#c8f56a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="320" fill="url(#bg)"/>
+  <rect width="1200" height="320" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="1199" height="319" fill="none" stroke="#222933"/>
+
+  <g transform="translate(64 92)">
+    <path d="M22 2 45 10v17c0 13.5-9.2 24-23 28-13.8-4-23-14.5-23-28V10L22 2Z" fill="none" stroke="#c8f56a" stroke-width="2.4" stroke-linejoin="round"/>
+    <ellipse cx="22" cy="18" rx="8" ry="3.2" fill="none" stroke="#c8f56a" stroke-width="2"/>
+    <path d="M14 18v10c0 1.8 3.6 3.2 8 3.2s8-1.4 8-3.2V18" fill="none" stroke="#c8f56a" stroke-width="2"/>
+  </g>
+  <text x="142" y="132" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="58" font-weight="700" letter-spacing="-2.5" fill="#e9edf2">Migra<tspan fill="#c8f56a">Safe</tspan></text>
+  <text x="66" y="190" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" fill="#98a3b2">Catch the Postgres migration that will lock</text>
+  <text x="66" y="220" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" fill="#98a3b2">production before it merges.</text>
+  <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="600">
+    <rect x="66" y="246" width="128" height="30" rx="15" fill="#c8f56a" fill-opacity="0.1" stroke="#c8f56a" stroke-opacity="0.3"/>
+    <text x="130" y="266" text-anchor="middle" fill="#c8f56a">34 rules</text>
+    <rect x="206" y="246" width="188" height="30" rx="15" fill="#12161c" stroke="#222933"/>
+    <text x="300" y="266" text-anchor="middle" fill="#98a3b2">Postgres 12-18</text>
+    <rect x="406" y="246" width="128" height="30" rx="15" fill="#12161c" stroke="#222933"/>
+    <text x="470" y="266" text-anchor="middle" fill="#98a3b2">MIT</text>
+    <rect x="546" y="246" width="188" height="30" rx="15" fill="#12161c" stroke="#222933"/>
+    <text x="640" y="266" text-anchor="middle" fill="#98a3b2">Runs in browser</text>
+  </g>
+
+  <g transform="translate(748 54)">
+    <rect width="388" height="212" rx="14" fill="#0a0c0f" stroke="#222933"/>
+    <circle cx="18" cy="18" r="4.5" fill="#ff7a7a" fill-opacity="0.7"/>
+    <circle cx="34" cy="18" r="4.5" fill="#ffd85e" fill-opacity="0.7"/>
+    <circle cx="50" cy="18" r="4.5" fill="#78e0a6" fill-opacity="0.7"/>
+    <text x="70" y="22" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#66707e">locklint / 042_add_plan.sql</text>
+    <line x1="0" y1="36" x2="388" y2="36" stroke="#222933"/>
+    <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11.5">
+      <text x="18" y="62" fill="#66707e">$ locklint check 042_add_plan.sql</text>
+      <text x="18" y="86" fill="#e9edf2">score 37/100 (F) · severe risk</text>
+      <text x="18" y="110" fill="#ffb066">CRITICAL MS001 · users.plan</text>
+      <text x="18" y="130" fill="#98a3b2">ADD COLUMN NOT NULL scans every row</text>
+      <text x="18" y="148" fill="#98a3b2">under ACCESS EXCLUSIVE.</text>
+      <text x="18" y="174" fill="#c8f56a">Fix: add nullable → backfill →</text>
+      <text x="18" y="192" fill="#c8f56a">CHECK NOT VALID → SET NOT NULL</text>
+    </g>
+  </g>
+</svg>

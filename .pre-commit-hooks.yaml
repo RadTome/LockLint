@@ -1,0 +1,7 @@
+- id: locklint
+  name: LockLint Postgres migration check
+  description: Check Postgres migrations for lock-unsafe DDL before they merge.
+  entry: locklint check
+  language: node
+  additional_dependencies: [locklint]
+  files: \.sql$

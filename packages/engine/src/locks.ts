@@ -83,6 +83,11 @@ export function getLockInfo(operation: Operation): LockInfo | undefined {
     case 'dml':
       return lock('ROW EXCLUSIVE', 'scan', false, false, 'Row locks and a long transaction, not a table block.');
     case 'maintenance':
+      if (d.refreshMatview) {
+        return d.concurrently
+          ? lock('EXCLUSIVE', 'scan', false, true, 'CONCURRENTLY avoids blocking reads but still takes EXCLUSIVE.')
+          : lock('ACCESS EXCLUSIVE', 'scan', true, true, 'Blocks all reads and writes on the materialized view.');
+      }
       if (d.vacuumFull || d.cluster) return lock('ACCESS EXCLUSIVE', 'rewrite', true, true);
       if (d.concurrently) return lock('SHARE UPDATE EXCLUSIVE', 'index_build', false, false);
       return lock('SHARE', 'index_build', false, true);
@@ -98,6 +103,11 @@ export function getLockInfo(operation: Operation): LockInfo | undefined {
       }
       return lock('ACCESS EXCLUSIVE', 'scan', true, true, 'Attach validates partition bounds unless a CHECK matches.');
     case 'alter_table_other':
+      if (d.explicitLock) {
+        const rank = lockRank(d.explicitLock);
+        return lock(d.explicitLock, 'scan', rank >= 8, rank >= 5, 'Held until the transaction ends.');
+      }
+      if (d.setLogged) return lock('ACCESS EXCLUSIVE', 'rewrite', true, true, 'Rewrites the table and all of its indexes.');
       return d.setTablespace
         ? lock('ACCESS EXCLUSIVE', 'rewrite', true, true)
         : lock('ACCESS EXCLUSIVE', 'metadata', true, true);

@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeSql, extractIgnoreDirectives } from '@locklint/engine';
+
+const TWO_DANGEROUS = `ALTER TABLE a ADD COLUMN x text NOT NULL;
+ALTER TABLE b ADD COLUMN y text NOT NULL;`;
+
+describe('inline suppression directives', () => {
+  it('extracts directives with scope and rules', () => {
+    const directives = extractIgnoreDirectives(`-- locklint:ignore MS005, MS019
+-- locklint:ignore-next-line MS001
+-- locklint:ignore-file all
+SELECT 1;`);
+    expect(directives).toHaveLength(3);
+    expect(directives[0]).toMatchObject({ scope: 'auto', rules: ['MS005', 'MS019'], line: 1 });
+    expect(directives[1]).toMatchObject({ scope: 'next', rules: ['MS001'], line: 2 });
+    expect(directives[2]).toMatchObject({ scope: 'file', rules: null, line: 3 });
+  });
+
+  it('applies ignore-next-line to the next statement only', () => {
+    const report = analyzeSql(`-- locklint:ignore-next-line MS001
+ALTER TABLE a ADD COLUMN x text NOT NULL;
+ALTER TABLE b ADD COLUMN y text NOT NULL;`);
+    expect(report.findings.filter((f) => f.ruleId === 'MS001').map((f) => f.table)).toEqual(['b']);
+  });
+
+  it('applies a trailing ignore to the statement on the same line', () => {
+    const report = analyzeSql(`ALTER TABLE a ADD COLUMN x text NOT NULL; -- locklint:ignore MS001
+ALTER TABLE b ADD COLUMN y text NOT NULL;`);
+    expect(report.findings.filter((f) => f.ruleId === 'MS001').map((f) => f.table)).toEqual(['b']);
+  });
+
+  it('applies ignore-file to every statement', () => {
+    const report = analyzeSql(`-- locklint:ignore-file all
+${TWO_DANGEROUS}`);
+    expect(report.findings).toHaveLength(0);
+    expect(report.summary.passesPolicy).toBe(true);
+  });
+
+  it('only silences the listed rules', () => {
+    const unfiltered = analyzeSql(TWO_DANGEROUS);
+    const filtered = analyzeSql(`-- locklint:ignore-file MS001
+${TWO_DANGEROUS}`);
+    expect(unfiltered.findings.some((f) => f.ruleId === 'MS001')).toBe(true);
+    expect(filtered.findings.some((f) => f.ruleId === 'MS001')).toBe(false);
+    expect(filtered.findings.length).toBe(unfiltered.findings.length - unfiltered.findings.filter((f) => f.ruleId === 'MS001').length);
+  });
+
+  it('ignores directives inside string literals', () => {
+    const report = analyzeSql(`SELECT '-- locklint:ignore-file all';
+ALTER TABLE a ADD COLUMN x text NOT NULL;`);
+    expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(true);
+  });
+
+  it('supports programmatic suppressions (baseline entries)', () => {
+    const report = analyzeSql(TWO_DANGEROUS, { suppress: [{ ruleId: 'MS001' }] });
+    expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(false);
+  });
+});

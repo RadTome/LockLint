@@ -443,6 +443,66 @@ SELECT user_id, count(*) FROM events WHERE user_id BETWEEN 1 AND 10000 GROUP BY 
 ALTER TABLE users ALTER COLUMN id TYPE bigint;`,
     seoKeywords: ['postgres alter table multiple actions lock', 'alter table lock duration', 'ddl lock one statement'],
   },
+  {
+    id: 'MS031',
+    slug: 'explicit-lock-table',
+    title: 'Explicit LOCK TABLE blocks everyone behind it',
+    severity: 'high',
+    category: 'locking',
+    summary: 'LOCK TABLE waits for every conflicting query and then blocks everything queued behind it until the transaction ends.',
+    why: 'An explicit lock seems harmless because it only lasts until COMMIT, but the migration transaction may do more work after it. Worse, acquiring the lock means waiting behind long-running queries, and every query that arrives afterwards queues behind the migration: the classic lock-queue incident.',
+    lock: 'Depends on the requested mode; ACCESS EXCLUSIVE (the default) blocks reads and writes, SHARE blocks writes, and all modes queue behind existing queries.',
+    badExample: 'LOCK TABLE users IN ACCESS EXCLUSIVE MODE;\nUPDATE users SET plan = \'free\';',
+    goodExample: `-- Avoid explicit locks in migrations. If you must take one:
+SET lock_timeout = '3s';
+LOCK TABLE users IN ACCESS EXCLUSIVE MODE;
+-- do the work immediately, then COMMIT`,
+    seoKeywords: ['postgres lock table migration', 'lock table access exclusive', 'postgres lock queue'],
+  },
+  {
+    id: 'MS032',
+    slug: 'refresh-materialized-view',
+    title: 'REFRESH MATERIALIZED VIEW blocks the view',
+    severity: 'high',
+    category: 'locking',
+    summary: 'A non-concurrent refresh takes ACCESS EXCLUSIVE on the materialized view; even CONCURRENTLY takes EXCLUSIVE and scans the whole view.',
+    why: 'Every reader of the materialized view waits until the refresh finishes. On a large view that is a full query execution, which can be minutes. CONCURRENTLY avoids blocking reads but still holds EXCLUSIVE, scans the view and requires a unique index.',
+    lock: 'ACCESS EXCLUSIVE for a plain refresh (blocks reads and writes); EXCLUSIVE with CONCURRENTLY (blocks writes and other refreshes).',
+    badExample: 'REFRESH MATERIALIZED VIEW daily_stats;',
+    goodExample: `-- Prefer a scheduled job outside the migration, or:
+REFRESH MATERIALIZED VIEW CONCURRENTLY daily_stats;
+-- requires a unique index on the view`,
+    seoKeywords: ['postgres refresh materialized view lock', 'refresh materialized view concurrently blocking', 'materialized view migration lock'],
+  },
+  {
+    id: 'MS033',
+    slug: 'alter-type-add-value-transaction',
+    title: 'ALTER TYPE ... ADD VALUE inside a transaction (Postgres < 12)',
+    severity: 'medium',
+    category: 'compatibility',
+    summary: 'Before Postgres 12, a new enum value cannot be added inside a transaction block: the migration fails at runtime.',
+    why: 'Postgres 12+ allows ALTER TYPE ... ADD VALUE in a transaction (with restrictions on using the value in the same transaction). Older versions reject it outright, so a migration that works in development on a newer server can fail in production on 11 or older.',
+    lock: 'Brief ACCESS EXCLUSIVE on the type catalog, but the failure mode is a hard error, not a lock.',
+    badExample: 'BEGIN;\nALTER TYPE order_status ADD VALUE \'refunded\';\nCOMMIT;',
+    goodExample: `-- Run it outside the migration transaction, or upgrade to Postgres 12+:
+ALTER TYPE order_status ADD VALUE IF NOT EXISTS 'refunded';`,
+    seoKeywords: ['postgres alter type add value transaction', 'enum add value cannot run inside transaction', 'postgres 11 enum migration'],
+  },
+  {
+    id: 'MS034',
+    slug: 'set-logged-unlogged',
+    title: 'SET LOGGED/UNLOGGED rewrites the table',
+    severity: 'high',
+    category: 'rewrite',
+    summary: 'Changing a table between LOGGED and UNLOGGED rewrites the table and all of its indexes while holding ACCESS EXCLUSIVE.',
+    why: 'The storage change has to be applied to every row and every index entry. On a large table the table is unavailable for the entire rewrite, and an UNLOGGED table is not crash-safe, which is rarely what a production migration wants.',
+    lock: 'ACCESS EXCLUSIVE: blocks reads and writes for the full rewrite.',
+    badExample: 'ALTER TABLE events SET UNLOGGED;',
+    goodExample: `-- Create a new table with the desired persistence and copy in batches:
+CREATE UNLOGGED TABLE events_new (LIKE events INCLUDING ALL);
+-- backfill in batches, swap names in a maintenance window`,
+    seoKeywords: ['postgres set unlogged rewrite', 'alter table set logged lock', 'unlogged table migration'],
+  },
 ];
 
 export const RULE_BY_ID: ReadonlyMap<string, RuleDoc> = new Map(RULES.map((rule) => [rule.id, rule]));

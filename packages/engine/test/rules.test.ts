@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql } from '@migrasafe/engine';
-import type { AnalyzeOptions } from '@migrasafe/engine';
+import { analyzeSql } from '@locklint/engine';
+import type { AnalyzeOptions } from '@locklint/engine';
 
 function ruleIds(sql: string, options: AnalyzeOptions = {}): string[] {
   return analyzeSql(sql, options).findings.map((f) => f.ruleId);
@@ -38,15 +38,19 @@ describe('rule catalog coverage', () => {
     { id: 'MS028', sql: 'ALTER TABLE orders DROP CONSTRAINT orders_customer_fk;' },
     { id: 'MS029', sql: 'INSERT INTO user_stats SELECT user_id, count(*) FROM events GROUP BY user_id;' },
     { id: 'MS030', sql: 'ALTER TABLE users ADD COLUMN bio text, ALTER COLUMN id TYPE bigint;' },
+    { id: 'MS031', sql: 'LOCK TABLE users IN ACCESS EXCLUSIVE MODE;' },
+    { id: 'MS032', sql: 'REFRESH MATERIALIZED VIEW daily_stats;' },
+    { id: 'MS033', sql: "BEGIN; ALTER TYPE order_status ADD VALUE 'refunded'; COMMIT;", options: { postgresVersion: 11 } },
+    { id: 'MS034', sql: 'ALTER TABLE events SET UNLOGGED;' },
   ];
 
   it.each(positive)('$id triggers on a representative migration', ({ id, sql, options }) => {
     expect(ruleIds(sql, options)).toContain(id);
   });
 
-  it('has exactly 30 unique rules', () => {
-    expect(positive).toHaveLength(30);
-    expect(new Set(positive.map((p) => p.id)).size).toBe(30);
+  it('has exactly 34 unique rules', () => {
+    expect(positive).toHaveLength(34);
+    expect(new Set(positive.map((p) => p.id)).size).toBe(34);
   });
 });
 
@@ -109,5 +113,14 @@ describe('severity and context', () => {
     const lockFindings = report.findings.filter((f) => ['MS001', 'MS005', 'MS020'].includes(f.ruleId));
     expect(lockFindings.length).toBeGreaterThanOrEqual(3);
     expect(lockFindings.every((f) => Boolean(f.lock?.level))).toBe(true);
+  });
+});
+
+describe('rewrites stay executable', () => {
+  it('keeps the full ALTER TABLE statement in the MS019 rewrite', () => {
+    const report = analyzeSql('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+    const finding = report.findings.find((f) => f.ruleId === 'MS019');
+    expect(finding?.rewrite).toContain("SET lock_timeout = '5s';");
+    expect(finding?.rewrite).toContain('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
   });
 });

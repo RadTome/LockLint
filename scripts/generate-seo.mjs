@@ -21,12 +21,17 @@ try {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'apps', 'web', 'public');
 const GUIDES = join(PUBLIC, 'guides');
-const SITE = 'https://migrasafe.dev';
+const SITE = (process.env.SITE_URL ?? 'https://radtome.github.io/LockLint').replace(/\/$/, '');
+// Set BASE_PATH (e.g. "/locklint") when the site is deployed under a subpath.
+const BASE = (process.env.BASE_PATH ?? '').replace(/\/$/, '');
 const TODAY = '2026-12-14';
 const RULE_BY_ID = new Map(RULES.map((rule) => [rule.id, rule]));
 
 const esc = (value = '') =>
   String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+/** Prefix root-absolute links when the site is deployed under a subpath (e.g. GitHub Pages). */
+const withBase = (html) => (BASE ? html.replace(/(href=")\/(?!\/)/g, `$1${BASE}/`) : html);
 
 const jsonLd = (data) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
 
@@ -85,8 +90,8 @@ function page({ path, title, description, tags = [], body, faqs = [] }) {
     dateModified: TODAY,
     proficiencyLevel: 'Expert',
     inLanguage: 'en',
-    author: { '@type': 'Organization', name: 'MigraSafe', url: SITE },
-    publisher: { '@type': 'Organization', name: 'MigraSafe', url: SITE },
+    author: { '@type': 'Organization', name: 'LockLint', url: SITE },
+    publisher: { '@type': 'Organization', name: 'LockLint', url: SITE },
   };
   const breadcrumb = {
     '@context': 'https://schema.org',
@@ -117,17 +122,17 @@ function page({ path, title, description, tags = [], body, faqs = [] }) {
           .join('')}</section>`
       : '';
 
-  return `<!doctype html>
+  return withBase(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · MigraSafe</title>
+<title>${esc(title)} · LockLint</title>
 <meta name="description" content="${esc(description)}">
 <meta name="robots" content="index,follow">
 <link rel="canonical" href="${canonical}">
 <meta property="og:type" content="article">
-<meta property="og:site_name" content="MigraSafe">
+<meta property="og:site_name" content="LockLint">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${canonical}">
@@ -145,7 +150,7 @@ ${faqLd ? jsonLd(faqLd) : ''}
 <header class="site"><div class="wrap"><a class="brand" href="/">
 <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4.5 25.5 8v7.2c0 5.7-3.9 10.1-9.5 11.8-5.6-1.7-9.5-6.1-9.5-11.8V8L16 4.5Z" fill="none" stroke="#c8f56a" stroke-width="1.7" stroke-linejoin="round"/><ellipse cx="16" cy="11.5" rx="4.6" ry="1.8" fill="none" stroke="#c8f56a" stroke-width="1.5"/><path d="M11.4 11.5v5.2c0 1 2.1 1.8 4.6 1.8s4.6-.8 4.6-1.8v-5.2" fill="none" stroke="#c8f56a" stroke-width="1.5"/></svg>
 Migra<b>Safe</b></a>
-<nav><a href="/analyzer">Analyzer</a><a href="/rules">Rules</a><a href="/pricing">Pricing</a><a href="/docs">Docs</a></nav>
+<nav><a href="/analyzer">Analyzer</a><a href="/rules">Rules</a><a href="/docs">Docs</a></nav>
 </div></header>
 <main class="wrap">
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> / <a href="/guides/">Guides</a> / <span>${esc(tags[0] ?? title)}</span></nav>
@@ -153,9 +158,9 @@ ${body}
 <div class="cta"><div><h2>Check your migration in 10 seconds.</h2><p>Free, private, browser-based. No account. 30 lock-aware rules.</p></div><a class="button" href="/analyzer">Open the analyzer →</a></div>
 ${faqHtml}
 </main>
-<footer class="site"><div class="wrap"><p>© 2026 MigraSafe · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p><p>Static analysis only. It never executes SQL or connects to a database.</p></div></footer>
+<footer class="site"><div class="wrap"><p>© 2026 LockLint · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p><p>Static analysis only. It never executes SQL or connects to a database.</p></div></footer>
 </body>
-</html>`;
+</html>`);
 }
 
 function relatedRules(rules) {
@@ -180,11 +185,11 @@ function rulePage(rule) {
       a: `Yes. ${rule.id} runs with severity ${rule.severity}. Your policy's failOn threshold decides whether it fails CI; you can also set it to off, warn or error.`,
     },
     {
-      q: 'Can MigraSafe tell me exactly how long it will take?',
+      q: 'Can LockLint tell me exactly how long it will take?',
       a: 'No static tool can. It reports the lock mode and a duration category (metadata, scan, rewrite, index build). A table-size hint escalates severity for slow operations.',
     },
     {
-      q: 'Does MigraSafe execute my migration?',
+      q: 'Does LockLint execute my migration?',
       a: 'Never. It is a pure parser and rule engine over the SQL text. No database connection is made.',
     },
   ];
@@ -196,8 +201,8 @@ function rulePage(rule) {
     <div class="callout"><strong>Lock behavior.</strong> ${esc(rule.lock)}</div>
     <h2>The dangerous SQL</h2>${code(rule.badExample, 'migration.sql · before')}
     <h2>The safe pattern</h2><p>Multi-step migrations are usually safer than one clever statement. Always test the exact sequence on a production-sized copy.</p>${code(rule.goodExample, 'migration.sql · after')}
-    <h2>How MigraSafe reports it</h2>
-    <p>${rule.id} appears in the report with the affected table, the lock mode, a severity and a generated rewrite when one is available. The same rule powers the browser analyzer, the CLI (exit code 1 on policy failure) and the hosted API (JSON/SARIF).</p>
+    <h2>How LockLint reports it</h2>
+    <p>${rule.id} appears in the report with the affected table, the lock mode, a severity and a generated rewrite when one is available. The same rule powers the browser analyzer and the CLI (pretty, JSON, Markdown, SARIF and GitHub annotations).</p>
     ${relatedRules(related)}
     ${
       relatedGuides.length
@@ -264,13 +269,13 @@ function indexPath(entries) {
   const body = `
     <div class="tags"><span class="tag">${RULES.length + entries.length} guides</span><span class="tag">Postgres 12–18</span></div>
     <h1>Postgres migration safety guides</h1>
-    <p class="lede">Every rule in MigraSafe, plus practical guides for the ORMs, tools and failure modes that show up in real production migrations.</p>
+    <p class="lede">Every rule in LockLint, plus practical guides for the ORMs, tools and failure modes that show up in real production migrations.</p>
     <div class="index-group"><h2>Rule reference</h2><ul class="cards">${ruleLinks}</ul></div>
     <div class="index-group"><h2>Practical guides</h2><ul class="cards">${guideLinks}</ul></div>`;
   return page({
     path: '/guides/',
     title: 'Postgres migration safety guides',
-    description: 'Lock-aware Postgres migration guides: every MigraSafe rule plus ORM, CI and zero-downtime playbooks.',
+    description: 'Lock-aware Postgres migration guides: every LockLint rule plus ORM, CI and zero-downtime playbooks.',
     tags: ['All guides'],
     body,
   });
@@ -290,22 +295,20 @@ ${paths
 
 const ROBOTS = `User-agent: *
 Allow: /
-Disallow: /account
-Disallow: /checkout/
 
 Sitemap: ${SITE}/sitemap.xml
 `;
 
 function llms(entries) {
-  return `# MigraSafe
+  return `# LockLint
 
-> Lock-aware static analysis for Postgres migrations. Free browser analyzer, CLI, and paid CI API. It never executes SQL or connects to a database.
+> Lock-aware static analysis for Postgres migrations. Free, open-source (MIT) browser analyzer, CLI, GitHub Action and engine. It never executes SQL or connects to a database.
 
 ## Product
 - [Migration analyzer](${SITE}/analyzer): paste SQL, get lock modes, severity, score and safe rewrites.
 - [Rule catalog](${SITE}/rules): 30 documented rules (MS001–MS030).
-- [Pricing](${SITE}/pricing): free browser use; Pro $29/mo; Team $99/mo.
-- [Documentation](${SITE}/docs): CLI, HTTP API, policy config and GitHub Action.
+- [Documentation](${SITE}/docs): CLI, GitHub Action, engine library and policy config.
+- [Source code](https://github.com/RadToMe/LockLint): MIT licensed, free to self-host.
 
 ## Guides
 ${RULES.map((rule) => `- [${rule.id}: ${rule.title}](${SITE}/guides/${rule.slug}/): ${rule.summary}`).join('\n')}
@@ -314,7 +317,7 @@ ${entries.map((entry) => `- [${entry.title}](${SITE}/guides/${entry.slug}/): ${e
 }
 
 async function main() {
-  if (RULES.length !== 30) throw new Error(`Expected 30 rules, found ${RULES.length}`);
+  if (RULES.length < 30) throw new Error(`Expected at least 30 rules, found ${RULES.length}`);
   if (EXTRA_PAGES.length < 30) throw new Error(`Expected at least 30 extra guides, found ${EXTRA_PAGES.length}`);
 
   const allSlugs = [...RULES.map((rule) => rule.slug), ...EXTRA_PAGES.map((entry) => entry.slug)];
@@ -350,7 +353,7 @@ async function main() {
   }
   await writeFile(join(GUIDES, 'index.html'), indexPath(EXTRA_PAGES), 'utf8');
 
-  const corePaths = ['/', '/analyzer', '/rules', '/pricing', '/docs', '/guides/'];
+  const corePaths = ['/', '/analyzer', '/rules', '/docs', '/guides/'];
   const guidePaths = allSlugs.map((slug) => `/guides/${slug}/`);
   await writeFile(join(PUBLIC, 'sitemap.xml'), sitemap([...corePaths, ...guidePaths]), 'utf8');
   await writeFile(join(PUBLIC, 'robots.txt'), ROBOTS, 'utf8');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql } from '@migrasafe/engine';
+import { analyzeSql } from '@locklint/engine';
 
 const DANGEROUS = 'ALTER TABLE users ADD COLUMN plan text NOT NULL;';
 const MEDIUM = 'ALTER TABLE users DROP COLUMN legacy_flag;';

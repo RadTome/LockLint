@@ -1,25 +1,34 @@
 {
-  "name": "migrasafe",
+  "name": "locklint",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Lock-aware static analysis for Postgres migrations.",
+  "license": "MIT",
+  "description": "Lock-aware static analysis for Postgres migrations: engine, CLI, GitHub Action and browser playground.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RadToMe/LockLint.git"
+  },
+  "homepage": "https://radtome.github.io/LockLint",
+  "keywords": ["postgres", "postgresql", "migrations", "linter", "database", "devops", "ci"],
+  "engines": {
+    "node": ">=20"
+  },
   "workspaces": [
     "packages/*",
     "apps/*"
   ],
   "scripts": {
     "predev": "npm run build:engine && npm run seo",
-    "dev": "npm run dev -w @migrasafe/web",
-    "build": "npm run build:engine && npm run seo && npm run build:web && npm run build:api && npm run build:cli",
-    "build:engine": "npm run build -w @migrasafe/engine",
-    "build:web": "npm run build -w @migrasafe/web",
-    "build:api": "npm run build -w @migrasafe/api",
-    "build:cli": "npm run build -w @migrasafe/cli",
+    "dev": "npm run dev -w @locklint/web",
+    "build": "npm run build:engine && npm run seo && npm run build:web && npm run build:cli",
+    "build:engine": "npm run build -w @locklint/engine",
+    "build:web": "npm run build -w @locklint/web",
+    "build:cli": "npm run build -w locklint",
     "seo": "node scripts/generate-seo.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run build:engine && npm run typecheck --workspaces --if-present",
     "e2e": "node scripts/e2e-smoke.mjs",
     "verify": "npm test && npm run typecheck && npm run build && npm run e2e"
   },

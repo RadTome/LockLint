@@ -3,7 +3,7 @@ import { codeOnly } from './operations.js';
 
 /**
  * Generate safe, multi-step SQL for a finding. These are suggestions, never
- * executed by MigraSafe, and they deliberately include comments where a step
+ * executed by LockLint, and they deliberately include comments where a step
  * depends on application behavior we cannot see statically.
  */
 

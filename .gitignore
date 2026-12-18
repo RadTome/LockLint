@@ -1,8 +1,7 @@
 node_modules/
 dist/
 coverage/
-.wrangler/
-.dev.vars
+.vite/
 .env
 .env.local
 *.log

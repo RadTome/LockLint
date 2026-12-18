@@ -5,6 +5,8 @@ export { extractOperations, extractAllOperations, splitTopLevel, isVolatileDefau
 export { getLockInfo, lockRank, sizeEscalation } from './locks.js';
 export { evaluateRules } from './rules.js';
 export { buildRewrite } from './rewrites.js';
+export { applySuppressions, extractIgnoreDirectives } from './suppress.js';
+export type { IgnoreDirective } from './suppress.js';
 export { normalizePolicy, applyPolicy, DEFAULT_POLICY } from './policy.js';
 export { scoreFindings, countSeverities } from './score.js';
 export { analyzeSql, ENGINE_VERSION, SCHEMA_VERSION, MAX_SQL_BYTES } from './analyze.js';

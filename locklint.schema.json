@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/RadToMe/LockLint/main/locklint.schema.json",
+  "title": "LockLint configuration",
+  "description": "Configuration for the LockLint CLI, stored in .locklint.json (or passed with --config/--policy).",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional reference to this schema for editor completion."
+    },
+    "failOn": {
+      "description": "Lowest severity that fails the check. Default: high.",
+      "enum": ["critical", "high", "medium", "low", "info", "never"],
+      "default": "high"
+    },
+    "postgresVersion": {
+      "description": "Postgres major version used for version-specific rules. Default: 15.",
+      "type": "integer",
+      "minimum": 9,
+      "maximum": 18,
+      "default": 15
+    },
+    "tableSizeHint": {
+      "description": "Escalates severity for slow operations on large tables. Does not change lock modes.",
+      "enum": ["small", "medium", "large", "huge"],
+      "default": "medium"
+    },
+    "rules": {
+      "description": "Per-rule overrides: off hides a rule, warn keeps it visible but never fails, error always fails.",
+      "type": "object",
+      "propertyNames": { "pattern": "^MS\\d{3}$" },
+      "additionalProperties": { "enum": ["off", "warn", "error"] }
+    },
+    "baseline": {
+      "description": "Baseline file with acknowledged findings, used by `locklint check` when present.",
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based
+on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
+adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Inline suppression comments: `locklint:ignore`, `ignore-next-line` and `ignore-file` (with `all` or specific rule ids).
+- Baseline files (`--baseline`, `--write-baseline`) for adopting LockLint on existing repositories.
+- `.locklint.json` project config discovery (`--config`, `--no-config`) with an optional baseline path.
+- Multi-file and directory input with combined JSON, Markdown, SARIF (multi-run) and GitHub annotation output.
+- Four new rules (MS031–MS034): explicit `LOCK TABLE`, `REFRESH MATERIALIZED VIEW`, `ALTER TYPE ... ADD VALUE` in a transaction, and `SET LOGGED/UNLOGGED`.
+- GitHub Action for checking migration globs, emitting SARIF and posting a PR comment.
+- `github` output format with inline GitHub annotations in the CLI.
+- Dockerfile and pre-commit hook.
+- `locklint explain <RULE_ID>`, `locklint init [directory]`, and stdin input (`locklint check -`).
+- JSON schema for `.locklint.json` and file upload/drag-and-drop in the playground.
+- README banner and a launch kit in `docs/`.
+- MIT license, contributing guide, security policy and CI workflows.
+
+### Changed
+- LockLint is now a free, open-source project: the paid CI API, billing,
+  account pages and quotas were removed.
+- The playground, CLI, GitHub Action and engine are all free to use and
+  self-host.
+
+## [0.1.0]
+
+### Added
+- Lock-aware Postgres migration engine with 30 rules, lock model, risk
+  scoring, policy, safe rewrites and Markdown/SARIF output.
+- CLI with `pretty`, `json`, `markdown` and `sarif` formats, policy files and
+  exit codes.
+- Browser playground with analyzers, rule catalog, docs and share links.
+- 60+ static SEO guides, sitemap, robots.txt and llms.txt.

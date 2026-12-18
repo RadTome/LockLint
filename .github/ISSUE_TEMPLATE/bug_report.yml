@@ -1,0 +1,36 @@
+name: Bug report
+description: Something analyzed wrong, crashed, or the playground misbehaved.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The output you saw and the output you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: sql
+    attributes:
+      label: Migration SQL (redacted)
+      description: The smallest SQL that reproduces it. Remove anything sensitive.
+      render: sql
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where?
+      options: [Browser playground, CLI, GitHub Action, Engine library, SEO guide]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: '0.1.0 / main @ abc1234'
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Node version, Postgres version setting, OS.

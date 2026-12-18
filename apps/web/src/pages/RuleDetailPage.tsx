@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { analyzeSql, RULES } from '@migrasafe/engine';
+import { analyzeSql, RULES } from '@locklint/engine';
 import { CodeBlock } from '../components/CodeBlock';
 import { FindingCard } from '../components/FindingCard';
 import { ArrowRight, Lock } from '../components/Icons';
@@ -12,7 +12,7 @@ export function RuleDetailPage() {
   const { slug } = useParams();
   const rule = RULES.find((item) => item.slug === slug);
   useMeta(
-    rule ? `${rule.id} ${rule.title} — MigraSafe` : 'Rule not found — MigraSafe',
+    rule ? `${rule.id} ${rule.title} — LockLint` : 'Rule not found — LockLint',
     rule?.summary,
   );
 
@@ -84,7 +84,7 @@ export function RuleDetailPage() {
 
           <section>
             <h2 className="text-lg font-bold text-fg">The dangerous pattern</h2>
-            <p className="prose-migra mt-1 mb-3 text-xs">This SQL triggers {rule.id} in MigraSafe.</p>
+            <p className="prose-migra mt-1 mb-3 text-xs">This SQL triggers {rule.id} in LockLint.</p>
             <CodeBlock code={rule.badExample} title="migration.sql · before" />
           </section>
 
@@ -98,7 +98,7 @@ export function RuleDetailPage() {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-fg">What MigraSafe reports</h2>
+            <h2 className="text-lg font-bold text-fg">What LockLint reports</h2>
             <div className="mt-3 space-y-2.5">
               {report.findings.filter((finding) => finding.ruleId === rule.id).length === 0 ? (
                 <p className="rounded-xl border border-dashed border-line bg-surface/40 p-4 text-xs text-muted">

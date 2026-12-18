@@ -1,4 +1,4 @@
-import type { Severity, TableSizeHint } from '@migrasafe/engine';
+import type { Severity, TableSizeHint } from '@locklint/engine';
 
 export interface AnalyzerState {
   v: 1;

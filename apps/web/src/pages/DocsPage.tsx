@@ -1,41 +1,88 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CodeBlock } from '../components/CodeBlock';
-import { Github, Terminal } from '../components/Icons';
+import { Terminal } from '../components/Icons';
 import { useMeta } from '../lib/useMeta';
 
 const NAV = [
-  ['quickstart', 'Quickstart'],
+  ['install', 'Install'],
   ['cli', 'CLI'],
   ['github-action', 'GitHub Action'],
-  ['api', 'HTTP API'],
-  ['policy', 'Policy config'],
-  ['plans', 'Plans & keys'],
-  ['support', 'Support'],
+  ['other-ci', 'Other CI'],
+  ['config', 'Configuration'],
+  ['suppression', 'Suppressions'],
+  ['engine', 'Engine library'],
+  ['faq', 'FAQ'],
+  ['contributing', 'Contributing'],
 ] as const;
 
-const SCAN_RESPONSE = `{
-  "schemaVersion": 1,
-  "engineVersion": "0.1.0",
-  "summary": {
-    "score": 65,
-    "grade": "C",
-    "counts": { "critical": 1, "high": 0, "medium": 1, "low": 0, "info": 0 },
-    "riskiestLock": "ACCESS EXCLUSIVE",
-    "passesPolicy": false,
-    "policyViolations": ["MS001"],
-    "estimatedRisk": "high"
-  },
-  "findings": [
-    {
-      "ruleId": "MS001",
-      "severity": "critical",
-      "title": "ADD COLUMN NOT NULL without a default",
-      "line": 1,
-      "lock": { "level": "ACCESS EXCLUSIVE", "blocksWrites": true, "duration": "scan" },
-      "rewrite": "ALTER TABLE users ADD COLUMN plan text; ..."
-    }
-  ]
-}`;
+const INSTALL = `# zero install
+npx locklint check db/migrate
+
+# or install the CLI
+npm install -g locklint
+
+# from source
+npm install
+npm run build:engine && npm run build:cli
+node packages/cli/dist/cli.js check migration.sql
+
+# docker
+docker build -t locklint .
+docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate`;
+
+const PRECOMMIT = `# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/RadToMe/LockLint
+    rev: v1
+    hooks:
+      - id: locklint`;
+
+const ACTION = `name: Migration safety
+on:
+  pull_request:
+    paths: ["db/**/*.sql"]
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  locklint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: RadToMe/LockLint@v1
+        with:
+          path: "db/migrate/*.sql"
+          fail-on: high
+          format: sarif
+          output: locklint.sarif
+          comment: true
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: locklint.sarif`;
+
+const GITLAB = `# .gitlab-ci.yml
+migration-safety:
+  image: node:22
+  rules:
+    - changes: ["db/migrate/**/*.sql"]
+  before_script:
+    - npm install
+    - npm run build:engine && npm run build:cli
+  script:
+    - node packages/cli/dist/cli.js check db/migrate
+      --format markdown --fail-on high`;
+
+const SHELL = `# any CI, any language
+npm install -g locklint
+locklint check db/migrate --format sarif --fail-on high > locklint.sarif
+
+# exit codes: 0 pass, 1 policy failure, 2 usage/IO error
+# feed locklint.sarif to your code-scanning uploader`;
 
 const POLICY = `{
   "failOn": "high",
@@ -45,42 +92,142 @@ const POLICY = `{
     "MS024": "off",
     "MS019": "warn",
     "MS007": "error"
-  }
+  },
+  "baseline": ".locklint-baseline.json"
 }`;
 
-const ACTION = `name: Migration safety
-on:
-  pull_request:
-    paths: ["db/**/*.sql"]
+const INLINE = `-- locklint:ignore MS005
+CREATE INDEX idx_users_email ON users (email);
 
-jobs:
-  migrasafe:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build:engine && npm run build:cli
-      - name: Check every migration
-        run: |
-          status=0
-          for f in db/migrate/*.sql; do
-            node packages/cli/dist/cli.js check "$f" \\
-              --format sarif > "migrasafe-$(basename "$f").sarif" || status=$?
-          done
-          exit $status
-      - uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: .`;
+-- locklint:ignore-next-line MS001, MS019
+ALTER TABLE users ADD COLUMN plan text NOT NULL;
+
+-- locklint:ignore-file all`;
+
+const ENGINE = `import { analyzeSql, formatSarif, RULES } from '@locklint/engine';
+
+const report = analyzeSql(sql, {
+  policy: { failOn: 'high', postgresVersion: 15, tableSizeHint: 'large' },
+});
+
+console.log(report.summary.score, report.summary.grade);
+for (const finding of report.findings) {
+  console.log(finding.ruleId, finding.line, finding.lock?.level, finding.rewrite);
+}
+
+// one SARIF run with the migration's repository-relative path
+const sarif = formatSarif(report, 'db/migrate/042_add_plan.sql');`;
+
+const CLI_COMMANDS: string[][] = [
+  ['check <file | dir | ->', 'Analyze one or more migrations; "-" reads stdin.'],
+  ['explain <RULE_ID>', 'Print a rule: why it matters, the lock, and safe SQL.'],
+  ['init [directory]', 'Write a starter .locklint.json (--force to overwrite).'],
+  ['rules', 'List every rule with its severity.'],
+];
+
+const CLI_FLAGS: string[][] = [
+  ['--format <fmt>', 'pretty (default), json, markdown, sarif, github'],
+  ['--fail-on <sev>', 'critical, high (default), medium, low, info, never'],
+  ['--pg <9-18>', 'Postgres major version for version-specific rules'],
+  ['--size <hint>', 'small, medium (default), large, huge'],
+  ['--config <file>', 'Project config (default: .locklint.json)'],
+  ['--no-config', 'Ignore .locklint.json'],
+  ['--policy <file>', 'Policy overrides on top of the config'],
+  ['--baseline <file>', 'Suppress findings recorded in a baseline'],
+  ['--write-baseline <file>', 'Record current findings and exit 0'],
+  ['--fix', 'Print the generated safe rewrites'],
+  ['--no-info', 'Hide informational findings'],
+  ['--quiet', 'Only print the summary line'],
+];
+
+const ACTION_INPUTS: string[][] = [
+  ['path', 'File, directory or glob to check (default db/migrate/*.sql)'],
+  ['fail-on', 'Lowest failing severity (default high)'],
+  ['postgres-version', 'Postgres major version (default 15)'],
+  ['table-size', 'Table size hint (default medium)'],
+  ['policy', 'Optional policy JSON path'],
+  ['format', 'pretty (default), github, json, markdown, sarif'],
+  ['output', 'Write the report to a file (upload it for SARIF)'],
+  ['comment', 'Post/update the report as a PR comment (default false)'],
+];
+
+const CONFIG_KEYS: string[][] = [
+  ['failOn', 'critical · high · medium · low · info · never (default high)'],
+  ['postgresVersion', '9–18 (default 15)'],
+  ['tableSizeHint', 'small · medium · large · huge (default medium)'],
+  ['rules', 'Per-rule off · warn · error, e.g. { "MS024": "off" }'],
+  ['baseline', 'Baseline file used by check when present'],
+];
+
+const FAQS: Array<[string, string]> = [
+  [
+    'Does my SQL leave my browser?',
+    'No. The playground imports the engine and runs it locally. There is no backend, no account, and no SQL upload.',
+  ],
+  [
+    'Does it execute my SQL or connect to my database?',
+    'Never. It is a static analyzer over SQL text. It cannot run a migration or open a connection.',
+  ],
+  [
+    'Is it really free?',
+    'Yes: MIT licensed, no paid tier. The playground, CLI, GitHub Action and engine are all free to use, modify and self-host.',
+  ],
+  [
+    'How accurate are the lock estimates?',
+    'Lock modes are modeled from Postgres behavior. Durations are categories (metadata, scan, rewrite, index build) because real time depends on data size and hardware; the table-size hint escalates severity for slow operations.',
+  ],
+  [
+    'Which Postgres versions are supported?',
+    'Rules target Postgres 12–18, with version-specific notes. Set the version with --pg or in the config.',
+  ],
+  [
+    'Can I use it in a commercial project?',
+    'Yes. The MIT license allows commercial use, modification and redistribution.',
+  ],
+];
+
+function Table({ head, rows }: { head: string[]; rows: string[][] }) {
+  return (
+    <div className="mt-4 overflow-x-auto rounded-xl border border-line">
+      <table className="w-full min-w-[560px] text-left text-xs">
+        <thead className="border-b border-line bg-surface-2/60 text-[10px] uppercase tracking-wider text-faint">
+          <tr>
+            {head.map((cell) => (
+              <th key={cell} className="px-3 py-2.5 font-semibold">
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line/60">
+          {rows.map((row) => (
+            <tr key={row.join('|')}>
+              {row.map((cell, index) => (
+                <td key={index} className={`px-3 py-2.5 ${index === 0 ? 'font-mono text-fg' : 'text-muted'}`}>
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-24">
+      <h2 className="text-xl font-bold text-fg">{title}</h2>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
 
 export function DocsPage() {
   useMeta(
-    'Documentation — MigraSafe CLI, API, policy and GitHub Action',
-    'Integrate MigraSafe into CI: CLI usage, HTTP API, API keys, quotas, policy configuration, SARIF uploads and the GitHub Action recipe.',
+    'Documentation — LockLint CLI, GitHub Action, engine and configuration',
+    'Install LockLint, run the CLI, wire the GitHub Action with SARIF uploads, configure policy and baselines, suppress findings, and use the engine as a TypeScript library.',
   );
 
   return (
@@ -100,9 +247,9 @@ export function DocsPage() {
             ))}
           </nav>
           <div className="mt-5 hidden rounded-xl border border-line bg-surface/60 p-3 lg:block">
-            <p className="text-[11px] leading-5 text-muted">Need a key? Start a plan, then claim it from the checkout success page.</p>
-            <Link to="/pricing" className="link mt-2 inline-block text-[11px] font-semibold">
-              View pricing →
+            <p className="text-[11px] leading-5 text-muted">LockLint is MIT licensed and free to self-host.</p>
+            <Link to="/analyzer" className="link mt-2 inline-block text-[11px] font-semibold">
+              Open the analyzer →
             </Link>
           </div>
         </div>
@@ -111,183 +258,129 @@ export function DocsPage() {
       <article className="min-w-0 space-y-12">
         <header>
           <p className="eyebrow">Documentation</p>
-          <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-fg sm:text-4xl">Build the gate.</h1>
+          <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-fg sm:text-4xl">Everything, in one page.</h1>
           <p className="mt-3 max-w-2xl text-sm leading-7 text-muted">
-            The browser analyzer needs no setup. Everything below is for automating the same check in CI,
-            scripts, or your own tooling.
+            The browser analyzer needs no setup. Everything below is for running the same check in a
+            terminal, in CI, or inside your own tooling.
           </p>
         </header>
 
-        <section id="quickstart" className="scroll-mt-24">
-          <h2 className="text-xl font-bold text-fg">Quickstart</h2>
-          <p className="prose-migra mt-2">
-            Paste a Postgres migration into the <Link to="/analyzer" className="link">analyzer</Link>. It runs
-            locally, shows findings with lock modes, and generates safe rewrites. Nothing is uploaded.
+        <Section id="install" title="Install">
+          <p className="prose-migra">
+            LockLint is a Node 20+ CLI. Use it without installing, or pick the integration that matches
+            your pipeline.
           </p>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <CodeBlock code={'ALTER TABLE users ADD COLUMN plan text NOT NULL;'} title="danger.sql" />
-            <CodeBlock
-              code={`ALTER TABLE users ADD COLUMN plan text;
--- backfill in batches…
-ALTER TABLE users ADD CONSTRAINT users_plan_nn
-  CHECK (plan IS NOT NULL) NOT VALID;
-ALTER TABLE users VALIDATE CONSTRAINT users_plan_nn;
-ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`}
-              title="safer.sql"
-            />
-          </div>
-        </section>
+          <CodeBlock className="mt-4" language="bash" title="terminal" code={INSTALL} />
+          <p className="prose-migra mt-6">Prefer a pre-commit hook?</p>
+          <CodeBlock className="mt-3" language="yaml" title="pre-commit" code={PRECOMMIT} />
+        </Section>
 
-        <section id="cli" className="scroll-mt-24">
-          <h2 className="flex items-center gap-2 text-xl font-bold text-fg">
-            <Terminal className="h-5 w-5 text-accent" /> CLI
-          </h2>
-          <p className="prose-migra mt-2">
-            The CLI is part of this repository and runs on Node 20+. Build it once, then use it anywhere:
+        <Section id="cli" title="CLI">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-fg">
+            <Terminal className="h-4 w-4 text-accent" /> Commands
+          </h3>
+          <Table head={['Command', 'What it does']} rows={CLI_COMMANDS} />
+          <h3 className="mt-6 text-sm font-bold text-fg">Flags for check</h3>
+          <Table head={['Flag', 'Description']} rows={CLI_FLAGS} />
+          <p className="prose-migra mt-3">
+            Exit codes: <code>0</code> passed, <code>1</code> policy failure, <code>2</code> usage or IO
+            error. Multiple files and directories are accepted; with several files the JSON output wraps
+            them in <code>{'{ files: [...] }'}</code> and SARIF contains one run per file.
+          </p>
+        </Section>
+
+        <Section id="github-action" title="GitHub Action">
+          <p className="prose-migra">
+            Check every migration in a pull request, upload SARIF to code scanning, and optionally post the
+            report as a PR comment.
+          </p>
+          <CodeBlock className="mt-4" code={ACTION} language="yaml" title=".github/workflows/locklint.yml" />
+          <p className="prose-migra mt-3">
+            Reference it as <code>uses: &lt;owner&gt;/&lt;repo&gt;@v1</code>. Fork PRs get a read-only
+            token, so keep the SARIF upload and comment steps in a <code>pull_request_target</code> workflow
+            if you need them there.
+          </p>
+          <Table head={['Input', 'Description']} rows={ACTION_INPUTS} />
+        </Section>
+
+        <Section id="other-ci" title="Other CI">
+          <p className="prose-migra">
+            The CLI is the integration point for everything that is not GitHub.
+          </p>
+          <CodeBlock className="mt-4" code={GITLAB} language="yaml" title="GitLab CI" />
+          <CodeBlock className="mt-4" code={SHELL} language="bash" title="any pipeline" />
+        </Section>
+
+        <Section id="config" title="Configuration">
+          <p className="prose-migra">
+            Put this in <code>.locklint.json</code> at the repository root (or pass{' '}
+            <code>--config</code>). Generate a starter with <code>locklint init</code>; editors validate it
+            with <code>locklint.schema.json</code>. Flags override the file.
+          </p>
+          <CodeBlock className="mt-4" code={POLICY} language="json" title=".locklint.json" />
+          <Table head={['Key', 'Values']} rows={CONFIG_KEYS} />
+        </Section>
+
+        <Section id="suppression" title="Suppressions">
+          <p className="prose-migra">
+            Silence a false positive on one statement, or acknowledge existing findings with a baseline so
+            you can adopt LockLint without fixing everything first.
+          </p>
+          <CodeBlock className="mt-4" code={INLINE} language="sql" title="inline directives" />
+          <CodeBlock
+            className="mt-4"
+            language="bash"
+            title="baseline"
+            code={`locklint check db/migrate --write-baseline .locklint-baseline.json
+locklint check db/migrate --baseline .locklint-baseline.json`}
+          />
+          <p className="prose-migra mt-3">
+            Suppressed findings do not affect the risk score or the policy gate. Baselines are keyed by
+            file, rule and line, so regenerate them after editing a migration.
+          </p>
+        </Section>
+
+        <Section id="engine" title="Engine library">
+          <p className="prose-migra">
+            The analyzer is a pure TypeScript function: no clock, network, filesystem or database. Embed it
+            in editors, dashboards or your own linter.
+          </p>
+          <CodeBlock className="mt-4" code={ENGINE} language="ts" title="analyze.ts" />
+          <p className="prose-migra mt-3">
+            Main exports: <code>analyzeSql</code>, <code>parseSql</code>, <code>extractOperations</code>,{' '}
+            <code>getLockInfo</code>, <code>RULES</code>, <code>getRule</code>, <code>normalizePolicy</code>,{' '}
+            <code>formatMarkdown</code>, <code>formatSarif</code>.
+          </p>
+        </Section>
+
+        <Section id="faq" title="FAQ">
+          <div className="space-y-4">
+            {FAQS.map(([question, answer]) => (
+              <div key={question} className="rounded-xl border border-line bg-surface/50 p-4">
+                <h3 className="text-sm font-bold text-fg">{question}</h3>
+                <p className="mt-1.5 text-xs leading-6 text-muted">{answer}</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        <Section id="contributing" title="Contributing">
+          <p className="prose-migra">
+            Issues and pull requests are welcome. New rules are the easiest way to contribute: add a catalog
+            entry, a detector, and a dangerous + safe SQL test.
           </p>
           <CodeBlock
             className="mt-4"
             language="bash"
             title="terminal"
-            code={`npm run build:cli
-
-# human-readable report, exit code 1 if policy fails
-node packages/cli/dist/cli.js check db/migrate/042_add_plan.sql
-
-# machine outputs
-node packages/cli/dist/cli.js check migration.sql --format json
-node packages/cli/dist/cli.js check migration.sql --format markdown
-node packages/cli/dist/cli.js check migration.sql --format sarif > migrasafe.sarif
-
-# context and policy
-node packages/cli/dist/cli.js check migration.sql --pg 15 --size large
-node packages/cli/dist/cli.js check migration.sql --fail-on critical
-node packages/cli/dist/cli.js check migration.sql --policy policy.json --fix
-
-# list every rule
-node packages/cli/dist/cli.js rules`}
+            code={`npm install
+npm run verify   # tests, typecheck, production build and the E2E smoke test`}
           />
           <p className="prose-migra mt-3">
-            Exit codes: <code>0</code> passed, <code>1</code> policy failure, <code>2</code> usage or IO error.
-            To expose it as <code>migrasafe</code>, run <code>npm link</code> inside <code>packages/cli</code>.
+            Read <code>CONTRIBUTING.md</code> in the repository, or open an issue with your migration SQL
+            (redacted) and the output you expected.
           </p>
-        </section>
-
-        <section id="github-action" className="scroll-mt-24">
-          <h2 className="flex items-center gap-2 text-xl font-bold text-fg">
-            <Github className="h-5 w-5 text-accent" /> GitHub Action
-          </h2>
-          <p className="prose-migra mt-2">
-            Run the CLI on every migration in a pull request and upload SARIF to GitHub code scanning:
-          </p>
-          <CodeBlock className="mt-4" code={ACTION} language="yaml" title=".github/workflows/migrasafe.yml" />
-          <p className="prose-migra mt-3">
-            For a hosted gate instead of local CLI, replace the check step with a <code>curl</code> call to{' '}
-            <code>/api/scan</code> using a Pro or Team API key and parse <code>summary.passesPolicy</code>.
-          </p>
-        </section>
-
-        <section id="api" className="scroll-mt-24">
-          <h2 className="text-xl font-bold text-fg">HTTP API</h2>
-          <p className="prose-migra mt-2">
-            Base URL <code>https://migrasafe.dev/api</code>. Authenticated routes use{' '}
-            <code>Authorization: Bearer msafe_…</code>. Bodies are JSON, max 128 KB. Customer SQL is analyzed
-            in memory and never persisted.
-          </p>
-          <CodeBlock
-            className="mt-4"
-            language="bash"
-            title="curl"
-            code={`curl -sS https://migrasafe.dev/api/scan \\
-  -H "Authorization: Bearer $MIGRASAFE_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "sql": "ALTER TABLE users ADD COLUMN plan text NOT NULL;",
-    "options": { "postgresVersion": 15, "tableSizeHint": "large", "policy": { "failOn": "high" } }
-  }'`}
-          />
-          <CodeBlock className="mt-3" code={SCAN_RESPONSE} language="json" title="200 response (abridged)" maxHeight="360px" />
-          <div className="mt-5 overflow-x-auto rounded-xl border border-line">
-            <table className="w-full min-w-[560px] text-left text-xs">
-              <thead className="border-b border-line bg-surface-2/60 text-[10px] uppercase tracking-wider text-faint">
-                <tr>
-                  <th className="px-3 py-2.5">Method</th>
-                  <th className="px-3 py-2.5">Path</th>
-                  <th className="px-3 py-2.5">Auth</th>
-                  <th className="px-3 py-2.5">Purpose</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line/60">
-                {[
-                  ['GET', '/health', 'none', 'Service status'],
-                  ['POST', '/scan', 'API key', 'Analyze SQL, consume quota'],
-                  ['GET', '/license', 'API key', 'Plan, status and usage'],
-                  ['POST', '/license/rotate', 'API key', 'Rotate the API key'],
-                  ['POST', '/license/claim', 'session id', 'Exchange a paid checkout for a key'],
-                  ['POST', '/checkout', 'none', 'Create a Stripe Checkout session'],
-                  ['POST', '/checkout/portal', 'API key', 'Open the Stripe billing portal'],
-                  ['POST', '/stripe/webhook', 'Stripe signature', 'Subscription lifecycle'],
-                ].map((row) => (
-                  <tr key={`${row[0]}-${row[1]}`}>
-                    <td className="px-3 py-2.5 font-mono text-fg">{row[0]}</td>
-                    <td className="px-3 py-2.5 font-mono text-muted">{row[1]}</td>
-                    <td className="px-3 py-2.5 text-muted">{row[2]}</td>
-                    <td className="px-3 py-2.5 text-muted">{row[3]}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="prose-migra mt-3">
-            Errors use <code>{'{ "error": { "code": "UNAUTHORIZED", "message": "…" } }'}</code>. Common codes:{' '}
-            <code>UNAUTHORIZED</code>, <code>PAYMENT_REQUIRED</code>, <code>QUOTA_EXCEEDED</code>,{' '}
-            <code>RATE_LIMITED</code>, <code>BAD_REQUEST</code>, <code>PAYLOAD_TOO_LARGE</code>.
-          </p>
-        </section>
-
-        <section id="policy" className="scroll-mt-24">
-          <h2 className="text-xl font-bold text-fg">Policy configuration</h2>
-          <p className="prose-migra mt-2">
-            Policy is shared by the CLI (<code>--policy policy.json</code>) and the API (<code>options.policy</code>).
-            Rule overrides are <code>off</code>, <code>warn</code>, or <code>error</code>. A <code>warn</code>{' '}
-            finding stays visible but never fails the gate; <code>error</code> always fails it.
-          </p>
-          <CodeBlock className="mt-4" code={POLICY} language="json" title="policy.json" />
-          <p className="prose-migra mt-3">
-            <code>failOn</code> defaults to <code>high</code>. <code>tableSizeHint</code> escalates slow
-            operations on large tables, it does not change lock modes.
-          </p>
-        </section>
-
-        <section id="plans" className="scroll-mt-24">
-          <h2 className="text-xl font-bold text-fg">Plans & keys</h2>
-          <div className="prose-migra mt-2 space-y-3">
-            <p>
-              Pro is <strong>$29/mo</strong> with 5,000 scans and one key. Team is <strong>$99/mo</strong>{' '}
-              with 50,000 scans and up to five keys. Quotas reset on the first of each month (UTC).
-            </p>
-            <p>
-              Checkout returns a <code>session_id</code> in the success URL; the claim page exchanges it for
-              your API key. The key is shown once and stored server-side only as a SHA-256 hash. Keep it in a
-              secret manager, not in the repository.
-            </p>
-            <p>
-              Authenticated responses include <code>X-RateLimit-Limit</code>,{' '}
-              <code>X-RateLimit-Remaining</code> and <code>X-RateLimit-Reset</code>. Manage billing from the{' '}
-              <Link to="/account" className="link">account page</Link>.
-            </p>
-          </div>
-        </section>
-
-        <section id="support" className="scroll-mt-24">
-          <h2 className="text-xl font-bold text-fg">Support</h2>
-          <p className="prose-migra mt-2">
-            Support is documentation-first by design. If something is broken or your account needs help, email{' '}
-            <a href="mailto:support@migrasafe.dev" className="link">support@migrasafe.dev</a> with your key prefix
-            (never the full key) and the request details. Security reports go to{' '}
-            <a href="mailto:security@migrasafe.dev" className="link">security@migrasafe.dev</a>.
-          </p>
-        </section>
+        </Section>
       </article>
     </div>
   );

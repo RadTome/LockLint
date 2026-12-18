@@ -6,7 +6,7 @@ const engineEntry = fileURLToPath(new URL('./packages/engine/src/index.ts', impo
 export default defineConfig({
   resolve: {
     alias: {
-      '@migrasafe/engine': engineEntry,
+      '@locklint/engine': engineEntry,
     },
   },
   test: {

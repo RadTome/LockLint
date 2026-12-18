@@ -45,9 +45,9 @@ describe('analyzer workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mostly safe' }));
     expect((screen.getByLabelText('Migration SQL') as HTMLTextAreaElement).value).toContain('SET lock_timeout');
     fireEvent.click(screen.getByRole('tab', { name: /Markdown/ }));
-    expect(screen.getByText('migrasafe-report.md')).toBeInTheDocument();
+    expect(screen.getByText('locklint-report.md')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /JSON/ }));
-    expect(screen.getByText('migrasafe-report.json')).toBeInTheDocument();
+    expect(screen.getByText('locklint-report.json')).toBeInTheDocument();
   });
 
   it('creates a share link with encoded state', async () => {

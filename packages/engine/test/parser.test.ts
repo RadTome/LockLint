@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSql, splitSqlChunks, stripSqlComments } from '@migrasafe/engine';
+import { parseSql, splitSqlChunks, stripSqlComments } from '@locklint/engine';
 
 describe('SQL parser', () => {
   it('splits statements and reports 1-based line numbers', () => {

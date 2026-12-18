@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useMeta } from '../lib/useMeta';
 
 export function NotFoundPage() {
-  useMeta('Page not found — MigraSafe', 'The page you were looking for does not exist.');
+  useMeta('Page not found — LockLint', 'The page you were looking for does not exist.');
   return (
     <div className="container-page flex min-h-[50vh] flex-col items-center justify-center py-20 text-center">
       <p className="font-mono text-xs text-faint">404 · relation does not exist</p>
