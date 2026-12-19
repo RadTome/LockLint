@@ -22,7 +22,7 @@ const COLUMNS: Array<{ title: string; links: FooterLink[] }> = [
     links: [
       { to: '/docs#cli', label: 'CLI' },
       { to: '/docs#github-action', label: 'GitHub Action' },
-      { to: '/docs#policy', label: 'Policy config' },
+      { to: '/docs#config', label: 'Policy config' },
       { to: '/rules', label: 'Lock reference' },
     ],
   },

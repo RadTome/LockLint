@@ -29,7 +29,7 @@ function withMeta(html, route) {
   const title = esc(route.title);
   const description = esc(route.description);
   const attr = (pattern, value) => (input) =>
-    input.replace(pattern, (_, open, close) => `${open}${value}${close}`);
+    input.replace(pattern, (_, open, _old, close) => `${open}${value}${close}`);
 
   return [
     (input) => input.replace(/<title>[\s\S]*?<\/title>/, () => `<title>${title}</title>`),
@@ -53,11 +53,15 @@ const vite = await createServer({
 try {
   const { PRERENDER_ROUTES, renderRoute } = await vite.ssrLoadModule('/src/prerender.tsx');
   const template = await readFile(join(DIST, 'index.html'), 'utf8');
+  const basePrefix = (process.env.VITE_BASE ?? '/').replace(/\/$/, '');
+  const normalizedTemplate = basePrefix
+    ? template.replace('href="/guides/"', `href="${basePrefix}/guides/"`)
+    : template;
 
   for (const route of PRERENDER_ROUTES) {
     const markup = renderRoute(route.path);
     if (!markup) throw new Error(`Empty prerender for ${route.path}`);
-    const html = withMeta(template, route).replace(
+    const html = withMeta(normalizedTemplate, route).replace(
       '<div id="root"></div>',
       `<div id="root">${markup}</div>`,
     );
@@ -66,8 +70,13 @@ try {
     await writeFile(target, html, 'utf8');
   }
 
-  // GitHub Pages serves 404.html for unknown paths; boot the SPA from it.
-  await writeFile(join(DIST, '404.html'), await readFile(join(DIST, 'index.html'), 'utf8'));
+  // GitHub Pages serves 404.html for unknown paths; boot the SPA from a clean shell with valid meta tags.
+  const fallback = withMeta(normalizedTemplate, {
+    path: '/',
+    title: PRERENDER_ROUTES[0].title,
+    description: PRERENDER_ROUTES[0].description,
+  });
+  await writeFile(join(DIST, '404.html'), fallback, 'utf8');
 
   console.log(`Prerendered ${PRERENDER_ROUTES.length} routes for ${SITE}.`);
 } finally {

@@ -93,7 +93,8 @@ export function AnalyzerPage() {
 
   async function handleShare() {
     const token = encodeState(state);
-    const url = `${window.location.origin}/analyzer#s=${token}`;
+    const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+    const url = `${window.location.origin}${base}/analyzer#s=${token}`;
     setShareUrl(url);
     const ok = await copyText(url);
     setCopied(ok);

@@ -542,7 +542,7 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     const emptyMsg = effectiveChangedFrom
       ? `No changed .sql migration files matched since '${effectiveChangedFrom}'.`
       : `No files matched '${rawPath || DEFAULT_PATH}'.`;
-    out(workflowCommand(effectiveChangedFrom ? 'notice' : 'warning', emptyMsg));
+    out(annotations ? workflowCommand(effectiveChangedFrom ? 'notice' : 'warning', emptyMsg) : emptyMsg);
 
     const writtenReport = await writeReportFile(formatEmpty(format, emptyMsg));
     const emptyMarkdown = `# LockLint report\n\n${emptyMsg}\n`;

@@ -33,7 +33,7 @@ const FEATURES: Feature[] = [
   {
     icon: GitBranch,
     title: 'CI-ready output',
-    body: 'JSON, Markdown for PR comments, and SARIF for GitHub code scanning. CLI exit codes: 0 pass, 1 policy failure, 2 usage error.',
+    body: 'JSON, Markdown for PR comments, SARIF for GitHub code scanning, JUnit XML and HTML reports. CLI exit codes: 0 pass, 1 policy failure, 2 usage error.',
   },
   {
     icon: ShieldCheck,
@@ -150,7 +150,7 @@ export function LandingPage() {
           {[
             [String(RULES.length), 'lock-aware rules'],
             ['0', 'database connections'],
-            ['3', 'machine output formats'],
+            ['5', 'machine output formats'],
             ['12–18', 'Postgres versions'],
           ].map(([value, label]) => (
             <div key={label}>

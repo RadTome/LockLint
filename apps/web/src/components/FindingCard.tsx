@@ -68,7 +68,7 @@ export function FindingCard({ finding, defaultOpen = false }: FindingCardProps) 
             <CodeBlock code={finding.rewrite} title="Suggested safer migration" maxHeight="320px" />
           ) : null}
           {finding.docsSlug ? (
-            <a href={`/guides/${finding.docsSlug}/`} className="link text-xs font-semibold">
+            <a href={`${import.meta.env.BASE_URL}guides/${finding.docsSlug}/`} className="link text-xs font-semibold">
               Read the {finding.ruleId} guide →
             </a>
           ) : null}

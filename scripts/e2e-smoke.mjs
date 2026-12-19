@@ -84,7 +84,10 @@ const server = createServer(async (request, response) => {
       info = null;
     }
     if (!info && (await exists(`${file}.html`))) file = `${file}.html`;
-    else if (info?.isDirectory()) file = join(file, 'index.html');
+    else if (info?.isDirectory()) {
+      if (await exists(join(file, 'index.html'))) file = join(file, 'index.html');
+      else if (await exists(`${file}.html`)) file = `${file}.html`;
+    }
     const data = await readFile(file);
     response.writeHead(200, { 'content-type': contentType(file) });
     response.end(data);
@@ -100,12 +103,32 @@ const { port } = server.address();
 const origin = `http://127.0.0.1:${port}`;
 
 try {
+  function checkHeadMeta(html, label, expectedUrl) {
+    const title = /<title>([^<]+)<\/title>/.exec(html)?.[1] ?? '';
+    const desc = /<meta\s+name="description"\s+content="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+    const ogTitle = /<meta\s+property="og:title"\s+content="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+    const ogDesc = /<meta\s+property="og:description"\s+content="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+    const ogUrl = /<meta\s+property="og:url"\s+content="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+    const twTitle = /<meta\s+name="twitter:title"\s+content="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+    const twDesc = /<meta\s+name="twitter:description"\s+content="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+    const canonical = /<link\s+rel="canonical"\s+href="([^"]+)"\s*\/?>/.exec(html)?.[1] ?? '';
+
+    check(Boolean(title) && !title.includes('"'), `${label} has clean title`, title);
+    check(Boolean(desc) && !desc.includes('\n'), `${label} has clean meta description`, desc);
+    check(Boolean(ogTitle) && ogTitle === title, `${label} og:title matches title`, ogTitle);
+    check(Boolean(ogDesc) && ogDesc === desc, `${label} og:description matches description`, ogDesc);
+    check(ogUrl === expectedUrl, `${label} og:url matches expected URL`, `${ogUrl} vs ${expectedUrl}`);
+    check(Boolean(twTitle) && twTitle === title, `${label} twitter:title matches title`, twTitle);
+    check(Boolean(twDesc) && twDesc === desc, `${label} twitter:description matches description`, twDesc);
+    check(canonical === expectedUrl, `${label} canonical matches expected URL`, `${canonical} vs ${expectedUrl}`);
+    check(!html.includes(`${SITE}/${SITE}`), `${label} has no duplicated SITE_URL`);
+  }
+
   const home = await fetch(`${origin}/`);
   const homeHtml = await home.text();
   check(home.status === 200, 'home returns 200', String(home.status));
   check(homeHtml.includes('<title>LockLint'), 'home has the product title');
-  check(homeHtml.includes('name="description"'), 'home has meta description');
-  check(homeHtml.includes('rel="canonical"'), 'home has canonical');
+  checkHeadMeta(homeHtml, 'home', `${SITE}/`);
   check(homeHtml.includes('id="root"'), 'home has app root');
   check(!/MigraSafe/i.test(homeHtml), 'home has no stale brand text');
 
@@ -122,7 +145,9 @@ try {
   check(analyzer.status === 200, 'analyzer route returns 200');
   check(analyzerHtml.includes('id="root"'), 'analyzer has app root');
   check(analyzerHtml.includes('Migration analyzer'), 'analyzer route is prerendered');
+  checkHeadMeta(analyzerHtml, 'analyzer', `${SITE}/analyzer`);
   check(await exists(join(DIST, '404.html')), '404.html fallback is generated');
+  checkHeadMeta(await readFile(join(DIST, '404.html'), 'utf8'), '404.html', `${SITE}/`);
 
   for (const [route, marker] of [
     ['/docs', 'Everything, in one page.'],
@@ -134,6 +159,7 @@ try {
     check(response.status === 200, `prerendered route returns 200: ${route}`);
     check(html.includes(marker), `prerendered route has content: ${route}`);
     check(!html.includes('<div id="root"></div>'), `prerendered route has markup: ${route}`);
+    checkHeadMeta(html, `prerendered ${route}`, `${SITE}${route}`);
   }
 
   const unknown = await fetch(`${origin}/definitely-not-a-route`);

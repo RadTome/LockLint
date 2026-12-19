@@ -19,9 +19,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Inline suppression comments: `locklint:ignore`, `ignore-next-line` and `ignore-file` (with `all` or specific rule ids).
 - Baseline files (`--baseline`, `--write-baseline`) for adopting LockLint on existing repositories.
 - `.locklint.json` project config discovery (`--config`, `--no-config`) with an optional baseline path.
-- Multi-file and directory input with combined JSON, Markdown, SARIF (multi-run) and GitHub annotation output.
+- Multi-file and directory input with combined JSON, Markdown, SARIF (single-run, GitHub Code Scanning compliant) and GitHub annotation output.
 - Four new rules (MS031–MS034): explicit `LOCK TABLE`, `REFRESH MATERIALIZED VIEW`, `ALTER TYPE ... ADD VALUE` in a transaction, and `SET LOGGED/UNLOGGED`.
-- GitHub Action for checking migration globs, emitting SARIF and posting a PR comment.
+- Zero-dependency Node 24 GitHub Action (`action/index.mjs`) for checking migration globs and changed files, emitting SARIF/annotations, appending Job Summaries, and posting sticky PR comments.
 - `github` output format with inline GitHub annotations in the CLI.
 - Dockerfile and pre-commit hook.
 - `locklint-lsp` Language Server (full document sync, push diagnostics) for editor integration.

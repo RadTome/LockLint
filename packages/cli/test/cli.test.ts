@@ -470,4 +470,12 @@ describe('locklint CLI', () => {
     expect(fixed).toContain('CREATE INDEX CONCURRENTLY i1 ON a (x);');
     expect(fixed).toContain('CREATE INDEX CONCURRENTLY i2 ON b (y);');
   });
+
+  it('formats multi-file Markdown with an overall summary and nested headings', async () => {
+    const res = await run(['check', migrations, '--format', 'markdown']);
+    expect(res.code).toBe(1);
+    expect(res.out).toMatch(/^# LockLint report\n\n\*\*2 files\*\*/);
+    expect(res.out).toContain('## `');
+    expect(res.out).toContain('### 1. [CRITICAL] MS001');
+  });
 });

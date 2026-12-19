@@ -2768,9 +2768,10 @@ async function expandInputs(inputs, cwd) {
 			if (!info.isDirectory()) continue;
 			const candidates = await listAllFiles(rootDir);
 			const pattern = input.replace(/\\/g, "/").replace(/^\.\//, "");
+			const absoluteInput = isAbsolute(input);
 			for (const candidate of candidates) {
-				const rel = cwd ? relative(cwd, candidate) : candidate;
-				if (matchPattern(rel, pattern)) files.push(cwd ? rel : candidate);
+				const target = cwd && !absoluteInput ? relative(cwd, candidate) : candidate;
+				if (matchPattern(target, pattern)) files.push(target);
 			}
 			continue;
 		}
@@ -2985,9 +2986,15 @@ function formatReports(results, format, fix) {
 			report
 		}))
 	}, null, 2);
-	if (format === "markdown") return single ? formatMarkdown(first.report) : results.map(({ file, report }) => {
-		return `### \`${file}\`\n\n${formatMarkdown(report).replace(/^# LockLint report\n+/, "")}`;
-	}).join("\n");
+	if (format === "markdown") {
+		if (single) return formatMarkdown(first.report);
+		const total = results.reduce((sum, { report }) => sum + report.findings.length, 0);
+		const worst = Math.min(...results.map(({ report }) => report.summary.score));
+		const passed = results.every(({ report }) => report.summary.passesPolicy);
+		return `${`# LockLint report\n\n**${results.length} files** · ${total} finding${total === 1 ? "" : "s"} · worst score **${worst}/100** · Policy: **${passed ? "PASS" : "FAIL"}**\n\n`}${results.map(({ file, report }) => {
+			return `## \`${file}\`\n\n${formatMarkdown(report).replace(/^# LockLint report\n+/, "").replace(/^## /gm, "### ")}`;
+		}).join("\n")}`;
+	}
 	if (format === "sarif") return formatSarifBatch(results, ENGINE_VERSION);
 	if (format === "github") {
 		if (single) return github(first.report, first.file);
@@ -3374,7 +3381,7 @@ async function runAction(io = {}) {
 	};
 	if (candidates.length === 0) {
 		const emptyMsg = effectiveChangedFrom ? `No changed .sql migration files matched since '${effectiveChangedFrom}'.` : `No files matched '${rawPath || DEFAULT_PATH}'.`;
-		out(workflowCommand(effectiveChangedFrom ? "notice" : "warning", emptyMsg));
+		out(annotations ? workflowCommand(effectiveChangedFrom ? "notice" : "warning", emptyMsg) : emptyMsg);
 		const writtenReport = await writeReportFile(formatEmpty(format, emptyMsg));
 		const emptyMarkdown = `# LockLint report\n\n${emptyMsg}\n`;
 		if (summary && env.GITHUB_STEP_SUMMARY) await append(env.GITHUB_STEP_SUMMARY, `${emptyMarkdown}\n`);

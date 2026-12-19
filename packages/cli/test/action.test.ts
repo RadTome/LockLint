@@ -352,9 +352,23 @@ describe('GitHub Action runner', () => {
     const failEmpty = await runWithEnv({
       INPUT_PATH: 'nonexistent/**/*.sql',
       'INPUT_FAIL-ON-EMPTY': 'true',
+      INPUT_ANNOTATIONS: 'false',
     });
     expect(failEmpty.exitCode).toBe(1);
     expect(failEmpty.outputs.passed).toBe('false');
+    expect(failEmpty.logs).not.toContain('::warning');
+  });
+
+  it('supports absolute glob paths with working-directory set', async () => {
+    const absGlob = join(dbMigrate, '*.sql');
+    const res = await runWithEnv({
+      'INPUT_WORKING-DIRECTORY': 'backend',
+      INPUT_PATH: absGlob,
+      'INPUT_FAIL-ON': 'never',
+      INPUT_ANNOTATIONS: 'false',
+    });
+    expect(res.exitCode).toBe(0);
+    expect(res.outputs['files-checked']).toBe('4');
   });
 
   it('resolves changed-from=auto from PR base sha with origin/ref fallback', async () => {

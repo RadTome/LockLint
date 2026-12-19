@@ -36,9 +36,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Create migration fixtures
         run: |
-          mkdir -p .tmp-action-smoke
+          mkdir -p .tmp-action-smoke/svc/db
           echo "ALTER TABLE users ADD COLUMN bio text;" > .tmp-action-smoke/001_safe.sql
           echo "ALTER TABLE users ADD COLUMN plan text NOT NULL;" > .tmp-action-smoke/002_danger.sql
+          echo "ALTER TABLE orders ADD COLUMN total int NOT NULL;" > .tmp-action-smoke/svc/db/003_warn.sql
+          echo '{"failOn":"high","overrides":[{"files":["db/*.sql"],"rules":{"MS001":"warn"}}]}' > .tmp-action-smoke/svc/.locklint.json
 
       - name: Check safe migration passes
         id: safe
@@ -53,6 +55,7 @@ jobs:
           path: .tmp-action-smoke/*.sql
           fail-on: never
           format: sarif
+          annotations: 'false'
           output: .tmp-action-smoke/locklint.sarif
 
       - name: Check dangerous migration fails policy
@@ -61,6 +64,17 @@ jobs:
         uses: ./
         with:
           path: .tmp-action-smoke/002_danger.sql
+          annotations: 'false'
+
+      - name: Check working-directory and .locklint.json override
+        id: svc
+        uses: ./
+        with:
+          working-directory: .tmp-action-smoke/svc
+          path: db/*.sql
+          format: sarif
+          annotations: 'false'
+          output: .tmp-action-smoke/svc.sarif
 
       - name: Check empty match still emits valid SARIF
         id: empty
@@ -68,6 +82,7 @@ jobs:
         with:
           path: .tmp-action-smoke/none/*.sql
           format: sarif
+          annotations: 'false'
           output: .tmp-action-smoke/empty.sarif
 
       - name: Assert Action outputs and artifacts
@@ -81,6 +96,8 @@ jobs:
           DANGER_OUTCOME: ${{ steps.danger.outcome }}
           DANGER_CODE: ${{ steps.danger.outputs.exit-code }}
           DANGER_PASSED: ${{ steps.danger.outputs.passed }}
+          SVC_CODE: ${{ steps.svc.outputs.exit-code }}
+          SVC_REPORT: ${{ steps.svc.outputs.report }}
           EMPTY_CODE: ${{ steps.empty.outputs.exit-code }}
           EMPTY_REPORT: ${{ steps.empty.outputs.report }}
         run: |
@@ -101,6 +118,12 @@ jobs:
             assert.equal(process.env.DANGER_OUTCOME, "failure");
             assert.equal(process.env.DANGER_CODE, "1");
             assert.equal(process.env.DANGER_PASSED, "false");
+
+            assert.equal(process.env.SVC_CODE, "0");
+            const svc = JSON.parse(fs.readFileSync(process.env.SVC_REPORT, "utf8"));
+            const ms001 = svc.runs[0].results.find((r) => r.ruleId === "MS001");
+            assert.equal(ms001.level, "warning");
+            assert.equal(ms001.locations[0].physicalLocation.artifactLocation.uri, ".tmp-action-smoke/svc/db/003_warn.sql");
 
             assert.equal(process.env.EMPTY_CODE, "0");
             const empty = JSON.parse(fs.readFileSync(process.env.EMPTY_REPORT, "utf8"));

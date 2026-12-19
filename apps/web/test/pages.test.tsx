@@ -40,6 +40,7 @@ describe('pages and chrome', () => {
       expect.stringContaining('LICENSE'),
     );
     expect(screen.getByRole('link', { name: 'Contributing' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Policy config' })).toHaveAttribute('href', '/docs#config');
   });
 
   it('renders the layout around a page', () => {
