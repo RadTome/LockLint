@@ -53,30 +53,34 @@ jobs:
   locklint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: RadToMe/LockLint@v1
         with:
-          path: "db/migrate/*.sql"
+          path: "db/migrate/**/*.sql"
+          changed-from: auto
           fail-on: high
           format: sarif
           output: locklint.sarif
           comment: true
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
           sarif_file: locklint.sarif`;
 
 const GITLAB = `# .gitlab-ci.yml
 migration-safety:
-  image: node:22
+  image: node:24
   rules:
     - changes: ["db/migrate/**/*.sql"]
-  before_script:
-    - npm install
-    - npm run build:engine && npm run build:cli
   script:
-    - node packages/cli/dist/cli.js check db/migrate
-      --format markdown --fail-on high`;
+    - npx --yes locklint check db/migrate
+      --format junit --fail-on high > locklint.xml
+  artifacts:
+    when: always
+    reports:
+      junit: locklint.xml`;
 
 const SHELL = `# any CI, any language
 npm install -g locklint
@@ -173,14 +177,24 @@ const CLI_FLAGS: string[][] = [
 ];
 
 const ACTION_INPUTS: string[][] = [
-  ['path', 'File, directory or glob to check (default db/migrate/*.sql)'],
-  ['fail-on', 'Lowest failing severity (default high)'],
-  ['postgres-version', 'Postgres major version (default 15)'],
-  ['table-size', 'Table size hint (default medium)'],
-  ['policy', 'Optional policy JSON path'],
-  ['format', 'pretty (default), github, json, markdown, sarif'],
-  ['output', 'Write the report to a file (upload it for SARIF)'],
-  ['comment', 'Post/update the report as a PR comment (default false)'],
+  ['path', 'File, directory, glob or list to check (default db/migrate/**/*.sql, or all changed .sql files with changed-from)'],
+  ['changed-from', 'Only check .sql files changed since a git ref, or "auto" for PR base / push parent'],
+  ['fail-on', 'Lowest failing severity (defaults to .locklint.json / policy, or high)'],
+  ['postgres-version', 'Postgres major version 9-18 (defaults to config / policy, or 15)'],
+  ['table-size', 'Table size hint: small, medium, large, huge (defaults to config / policy, or medium)'],
+  ['config / no-config', 'Explicit config JSON path, or true to ignore .locklint.json'],
+  ['policy', 'Optional policy JSON overlaid on top of config'],
+  ['baseline', 'Optional baseline JSON file to suppress acknowledged findings'],
+  ['plugins', 'Custom rule plugin module path(s), newline- or comma-separated'],
+  ['format', 'pretty (default), github, json, markdown, sarif, junit, html'],
+  ['output', 'Write the report to a file (creates parent dirs; writes empty valid report on 0 matches)'],
+  ['annotations', 'Emit inline GitHub annotations on findings (default true)'],
+  ['summary', 'Append Markdown report to the GitHub Actions job summary (default true)'],
+  ['comment', 'Post/update a sticky PR comment even on policy failure (default false)'],
+  ['no-info / fix', 'Hide info findings / print generated rewrites in pretty output'],
+  ['fail-on-empty', 'Fail if 0 migration files match (default false)'],
+  ['working-directory', 'Subdirectory to run in for monorepos (default .)'],
+  ['github-token', 'Token used for PR comments (default github.token)'],
 ];
 
 const CONFIG_KEYS: string[][] = [
@@ -320,8 +334,9 @@ export function DocsPage() {
           <Table head={['Flag', 'Description']} rows={CLI_FLAGS} />
           <p className="prose-migra mt-3">
             Exit codes: <code>0</code> passed, <code>1</code> policy failure, <code>2</code> usage or IO
-            error. Multiple files and directories are accepted; with several files the JSON output wraps
-            them in <code>{'{ files: [...] }'}</code> and SARIF contains one run per file.
+            error. Multiple files, directories and globs are accepted; with several files the JSON output wraps
+            them in <code>{'{ files: [...] }'}</code> and SARIF merges all results into a single GitHub
+            Code Scanning run.
           </p>
         </Section>
 

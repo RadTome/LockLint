@@ -8,140 +8,112 @@ branding:
 
 inputs:
   path:
-    description: 'Migration file, directory or glob to check.'
+    description: >-
+      Migration file, directory, or glob to check (newline- or comma-separated for multiple).
+      Defaults to db/migrate/**/*.sql, or all changed .sql files when changed-from is set.
     required: false
-    default: 'db/migrate/*.sql'
+    default: ''
   fail-on:
-    description: 'Lowest severity that fails the check: critical, high, medium, low, info or never.'
+    description: >-
+      Lowest severity that fails the check: critical, high, medium, low, info or never.
+      Defaults to .locklint.json / policy, or high.
     required: false
-    default: 'high'
+    default: ''
   postgres-version:
-    description: 'Postgres major version (9-18) used for version-specific rules.'
+    description: >-
+      Postgres major version (9-18) used for version-specific rules.
+      Defaults to .locklint.json / policy, or 15.
     required: false
-    default: '15'
+    default: ''
   table-size:
-    description: 'Table size hint (small, medium, large, huge) used to escalate slow operations.'
+    description: >-
+      Table size hint (small, medium, large, huge) used to escalate slow operations.
+      Defaults to .locklint.json / policy, or medium.
     required: false
-    default: 'medium'
+    default: ''
+  config:
+    description: 'Path to a LockLint JSON config file (default: auto-discovers .locklint.json).'
+    required: false
+    default: ''
+  no-config:
+    description: 'Ignore .locklint.json auto-discovery (true or false).'
+    required: false
+    default: 'false'
   policy:
-    description: 'Optional path to a policy JSON file (failOn, rules, postgresVersion, tableSizeHint).'
+    description: 'Optional path to a policy JSON file overlaid on top of config.'
+    required: false
+    default: ''
+  baseline:
+    description: 'Optional path to a LockLint baseline JSON file.'
+    required: false
+    default: ''
+  plugins:
+    description: 'Optional custom rule plugin module path(s), newline- or comma-separated.'
+    required: false
+    default: ''
+  changed-from:
+    description: >-
+      Only check .sql files changed since a git ref. Set to "auto" to diff against the PR base
+      SHA on pull requests or the previous commit on pushes (requires fetch-depth: 0).
     required: false
     default: ''
   format:
-    description: 'Output format: pretty, github, json, markdown or sarif.'
+    description: 'Output format: pretty, github, json, markdown, sarif, junit or html.'
     required: false
     default: 'pretty'
   output:
-    description: 'Optional file to write the report to. For sarif, upload this file with github/codeql-action/upload-sarif.'
+    description: >-
+      Optional file to write the report to. Parent directories are created automatically.
+      For sarif, upload this file with github/codeql-action/upload-sarif.
     required: false
     default: ''
+  annotations:
+    description: 'Emit inline GitHub annotations on findings (true or false). Never duplicated when format is github.'
+    required: false
+    default: 'true'
+  summary:
+    description: 'Append the Markdown report to the GitHub Actions job summary (true or false).'
+    required: false
+    default: 'true'
   comment:
-    description: 'Post or update a Markdown report comment on the pull request. Needs pull-requests: write.'
+    description: 'Post or update a sticky Markdown report comment on the pull request (true or false). Needs pull-requests: write.'
     required: false
     default: 'false'
+  no-info:
+    description: 'Hide informational findings (true or false).'
+    required: false
+    default: 'false'
+  fix:
+    description: 'Include generated safe SQL rewrites in pretty output (true or false).'
+    required: false
+    default: 'false'
+  fail-on-empty:
+    description: 'Fail with exit code 1 when no migration files match (true or false).'
+    required: false
+    default: 'false'
+  working-directory:
+    description: 'Subdirectory to run in (useful for monorepos).'
+    required: false
+    default: '.'
+  github-token:
+    description: 'GitHub token used to post or update PR comments when comment is true.'
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   exit-code:
-    description: '0 when the migration policy passed, 1 when it failed.'
-    value: ${{ steps.check.outputs.exit-code }}
+    description: '0 when the migration policy passed, 1 when it failed, 2 on usage/config/IO error.'
   report:
     description: 'Path of the written report file (empty unless output is set).'
-    value: ${{ steps.check.outputs.report }}
+  passed:
+    description: 'true when the migration policy passed, false otherwise.'
+  score:
+    description: 'Worst migration safety score across checked files (0-100).'
+  findings:
+    description: 'Total number of findings across checked files.'
+  files-checked:
+    description: 'Number of migration files analyzed.'
 
 runs:
-  using: 'composite'
-  steps:
-    - name: Set up Node
-      uses: actions/setup-node@v7
-      with:
-        node-version: '22'
-
-    - name: Install and build LockLint
-      shell: bash
-      run: |
-        cd "$GITHUB_ACTION_PATH"
-        npm ci --no-audit --no-fund
-        npm run build:engine
-        npm run build:cli
-
-    - name: Check migrations
-      id: check
-      shell: bash
-      env:
-        INPUT_PATH: ${{ inputs.path }}
-        INPUT_FAIL_ON: ${{ inputs.fail-on }}
-        INPUT_POSTGRES_VERSION: ${{ inputs.postgres-version }}
-        INPUT_TABLE_SIZE: ${{ inputs.table-size }}
-        INPUT_POLICY: ${{ inputs.policy }}
-        INPUT_FORMAT: ${{ inputs.format }}
-        INPUT_OUTPUT: ${{ inputs.output }}
-        INPUT_COMMENT: ${{ inputs.comment }}
-      run: |
-        set -uo pipefail
-        shopt -s nullglob globstar
-
-        cli="$GITHUB_ACTION_PATH/packages/cli/dist/cli.js"
-        target="$INPUT_PATH"
-        if [ -d "$target" ]; then
-          target="$target/**/*.sql"
-        fi
-
-        matches=( $target )
-        if [ ${#matches[@]} -eq 0 ]; then
-          echo "::warning title=LockLint::No files matched '$INPUT_PATH'."
-          exit 0
-        fi
-
-        args=(check "${matches[@]}" --fail-on "$INPUT_FAIL_ON" --pg "$INPUT_POSTGRES_VERSION" --size "$INPUT_TABLE_SIZE")
-        if [ -n "$INPUT_POLICY" ]; then
-          args+=(--policy "$INPUT_POLICY")
-        fi
-
-        status=0
-        if [ -n "$INPUT_OUTPUT" ]; then
-          node "$cli" "${args[@]}" --format "$INPUT_FORMAT" > "$INPUT_OUTPUT" || status=$?
-          if [ "$INPUT_FORMAT" != "sarif" ]; then
-            cat "$INPUT_OUTPUT"
-          fi
-        else
-          node "$cli" "${args[@]}" --format "$INPUT_FORMAT" || status=$?
-        fi
-
-        if [ "$INPUT_COMMENT" = "true" ]; then
-          node "$cli" "${args[@]}" --format markdown > "$RUNNER_TEMP/locklint-comment.md" || true
-          if [ -f "$RUNNER_TEMP/locklint-comment.md" ]; then
-            cat "$RUNNER_TEMP/locklint-comment.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-        fi
-
-        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
-        echo "report=$INPUT_OUTPUT" >> "$GITHUB_OUTPUT"
-
-        exit $status
-
-    - name: Comment on the pull request
-      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
-      uses: actions/github-script@v9
-      env:
-        LOCKLINT_REPORT: ${{ runner.temp }}/locklint-comment.md
-      with:
-        script: |
-          const fs = require('fs');
-          const marker = '<!-- locklint-report -->';
-          let body = marker + '\n' + fs.readFileSync(process.env.LOCKLINT_REPORT, 'utf8');
-          if (body.length > 60000) body = body.slice(0, 60000) + '\n\n_Report truncated._';
-
-          const { owner, repo } = context.repo;
-          const issue_number = context.payload.pull_request.number;
-          const comments = await github.paginate(github.rest.issues.listComments, {
-            owner,
-            repo,
-            issue_number,
-            per_page: 100,
-          });
-          const existing = comments.find((comment) => comment.body?.includes(marker));
-          if (existing) {
-            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
-          } else {
-            await github.rest.issues.createComment({ owner, repo, issue_number, body });
-          }
+  using: 'node24'
+  main: 'action/index.mjs'

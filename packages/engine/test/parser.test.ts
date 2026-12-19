@@ -80,5 +80,10 @@ SELECT f();`;
   it('extracts object names including schema qualification', () => {
     expect(parseSql('ALTER TABLE public.users ADD COLUMN x int;')[0]?.objectName).toBe('public.users');
     expect(parseSql('CREATE INDEX i ON public.orders (id);')[0]?.objectName).toBe('public.orders');
+    expect(parseSql('ALTER TABLE "public"."user events" ADD COLUMN x int;')[0]?.objectName).toBe('public.user events');
+    expect(parseSql('CREATE TABLE IF NOT EXISTS public.users (id int);')[0]?.objectName).toBe('public.users');
+    expect(parseSql('CREATE UNLOGGED TABLE temp_events (id int);')[0]?.objectName).toBe('temp_events');
+    expect(parseSql('INSERT INTO audit_log SELECT * FROM events;')[0]?.objectName).toBe('audit_log');
+    expect(parseSql('CREATE EXTENSION IF NOT EXISTS pgcrypto;')[0]?.objectName).toBe('pgcrypto');
   });
 });

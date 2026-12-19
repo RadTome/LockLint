@@ -1,19 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import { readFile as fsReadFile, readdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   analyzeSql,
   ENGINE_VERSION,
   formatMarkdown,
-  formatSarif,
+  formatSarifBatch,
   parseSql,
   RULES,
 } from '@locklint/engine';
 import type { AnalysisReport, PolicyConfig, PolicyRuleAction, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
 import { parseBaseline, serializeBaseline, suppressionsFor, withFileEntries } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
-import { matchPattern } from './glob.js';
+import { globBaseDir, hasGlobChars, matchPattern } from './glob.js';
 
 export interface CliIO {
   out: (text: string) => void;
@@ -34,7 +34,7 @@ Usage:
   locklint check <file.sql | directory | -> [...] [options]
   locklint explain <RULE_ID>
   locklint init [directory] [--force]
-  migrasafe help
+  locklint help
   locklint doctor [directory] [--config <file> | --no-config]
   locklint rules
   locklint --help
@@ -76,10 +76,11 @@ Examples:
   locklint check migration.sql --fail-on critical --size large
 `;
 
-const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
-const SIZES: TableSizeHint[] = ['small', 'medium', 'large', 'huge'];
-const FORMATS = ['pretty', 'json', 'markdown', 'sarif', 'github', 'junit', 'html'] as const;
-type Format = (typeof FORMATS)[number];
+export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
+export const SIZES: TableSizeHint[] = ['small', 'medium', 'large', 'huge'];
+export const FORMATS = ['pretty', 'json', 'markdown', 'sarif', 'github', 'junit', 'html'] as const;
+export type Format = (typeof FORMATS)[number];
+const RULE_ACTIONS: PolicyRuleAction[] = ['off', 'warn', 'error'];
 
 /** Policy plus CLI-only project settings, as stored in .locklint.json. */
 export interface PolicyOverride {
@@ -104,7 +105,7 @@ export interface ProjectConfig extends PolicyConfig {
   plugins?: string[];
 }
 
-interface FileReport {
+export interface FileReport {
   file: string;
   report: AnalysisReport;
 }
@@ -122,8 +123,37 @@ function parseJsonObject(text: string, source: string): Record<string, unknown> 
   return raw as Record<string, unknown>;
 }
 
-function parseConfig(text: string, source: string): ProjectConfig {
+function validatePolicyFields(raw: Record<string, unknown>, source: string): void {
+  if (raw.failOn !== undefined) {
+    if (typeof raw.failOn !== 'string' || (raw.failOn !== 'never' && !SEVERITIES.includes(raw.failOn as Severity))) {
+      throw new Error(`${source}: "failOn" must be one of ${[...SEVERITIES, 'never'].join(', ')}.`);
+    }
+  }
+  if (raw.postgresVersion !== undefined) {
+    if (typeof raw.postgresVersion !== 'number' || !Number.isInteger(raw.postgresVersion) || raw.postgresVersion < 9 || raw.postgresVersion > 18) {
+      throw new Error(`${source}: "postgresVersion" must be an integer between 9 and 18.`);
+    }
+  }
+  if (raw.tableSizeHint !== undefined) {
+    if (typeof raw.tableSizeHint !== 'string' || !SIZES.includes(raw.tableSizeHint as TableSizeHint)) {
+      throw new Error(`${source}: "tableSizeHint" must be one of ${SIZES.join(', ')}.`);
+    }
+  }
+  if (raw.rules !== undefined) {
+    if (!raw.rules || typeof raw.rules !== 'object' || Array.isArray(raw.rules)) {
+      throw new Error(`${source}: "rules" must be an object mapping rule IDs to off, warn or error.`);
+    }
+    for (const [ruleId, action] of Object.entries(raw.rules as Record<string, unknown>)) {
+      if (typeof action !== 'string' || !RULE_ACTIONS.includes(action as PolicyRuleAction)) {
+        throw new Error(`${source}: rules.${ruleId} must be off, warn or error.`);
+      }
+    }
+  }
+}
+
+export function parseConfig(text: string, source: string): ProjectConfig {
   const raw = parseJsonObject(text, source);
+  validatePolicyFields(raw, source);
   if (raw.baseline !== undefined && typeof raw.baseline !== 'string') {
     throw new Error(`${source}: "baseline" must be a string path.`);
   }
@@ -136,10 +166,15 @@ function parseConfig(text: string, source: string): ProjectConfig {
   if (raw.overrides !== undefined) {
     if (!Array.isArray(raw.overrides)) throw new Error(`${source}: "overrides" must be an array.`);
     for (const [index, override] of raw.overrides.entries()) {
-      const files = (override as { files?: unknown } | null)?.files;
+      if (!override || typeof override !== 'object' || Array.isArray(override)) {
+        throw new Error(`${source}: overrides[${index}] must be an object.`);
+      }
+      const entry = override as Record<string, unknown>;
+      const files = entry.files;
       if (!Array.isArray(files) || files.length === 0 || files.some((item) => typeof item !== 'string')) {
         throw new Error(`${source}: overrides[${index}].files must be a non-empty array of glob strings.`);
       }
+      validatePolicyFields(entry, `${source}: overrides[${index}]`);
     }
   }
   if (raw.plugins !== undefined && (!Array.isArray(raw.plugins) || raw.plugins.some((item) => typeof item !== 'string'))) {
@@ -148,7 +183,7 @@ function parseConfig(text: string, source: string): ProjectConfig {
   return raw as ProjectConfig;
 }
 
-function mergeConfig(base: ProjectConfig, override: ProjectConfig): ProjectConfig {
+export function mergeConfig(base: ProjectConfig, override: ProjectConfig): ProjectConfig {
   return {
     failOn: override.failOn ?? base.failOn,
     postgresVersion: override.postgresVersion ?? base.postgresVersion,
@@ -162,7 +197,7 @@ function mergeConfig(base: ProjectConfig, override: ProjectConfig): ProjectConfi
 }
 
 /** Load a config file, following `extends` chains (relative to each file). */
-async function loadConfig(
+export async function loadConfig(
   path: string,
   read: (path: string) => Promise<string>,
   depth = 0,
@@ -170,12 +205,13 @@ async function loadConfig(
   if (depth > 5) throw new Error('Config "extends" chain is too deep (max 5).');
   const config = parseConfig(await read(path), path);
   if (!config.extends) return config;
-  const base = await loadConfig(join(dirname(path), config.extends), read, depth + 1);
+  const parentPath = isAbsolute(config.extends) ? config.extends : join(dirname(path), config.extends);
+  const base = await loadConfig(parentPath, read, depth + 1);
   return mergeConfig(base, config);
 }
 
 /** Effective policy for one file, after matching `overrides` in order. */
-function policyForFile(base: PolicyConfig, overrides: PolicyOverride[] | undefined, file: string): PolicyConfig {
+export function policyForFile(base: PolicyConfig, overrides: PolicyOverride[] | undefined, file: string): PolicyConfig {
   let policy = base;
   for (const override of overrides ?? []) {
     if (!override.files.some((pattern) => matchPattern(file, pattern))) continue;
@@ -185,12 +221,13 @@ function policyForFile(base: PolicyConfig, overrides: PolicyOverride[] | undefin
 }
 
 /** Load rule plugin modules. Each default export is a plugin or an array of them. */
-async function loadPlugins(paths: string[]): Promise<RulePlugin[]> {
+export async function loadPlugins(paths: string[], baseDir?: string): Promise<RulePlugin[]> {
   const plugins: RulePlugin[] = [];
   for (const path of paths) {
     let module: { default?: unknown };
     try {
-      module = (await import(pathToFileURL(resolve(path)).href)) as { default?: unknown };
+      const resolved = baseDir ? resolve(baseDir, path) : resolve(path);
+      module = (await import(pathToFileURL(resolved).href)) as { default?: unknown };
     } catch (error) {
       throw new Error(`Could not load plugin ${path}: ${(error as Error).message}`);
     }
@@ -215,10 +252,11 @@ async function loadPlugins(paths: string[]): Promise<RulePlugin[]> {
   return plugins;
 }
 
-function mergePolicy(base: PolicyConfig, override: PolicyConfig): PolicyConfig {
+export function mergePolicy(base: PolicyConfig, override: PolicyConfig): PolicyConfig {
   return {
-    ...base,
-    ...override,
+    failOn: override.failOn ?? base.failOn,
+    postgresVersion: override.postgresVersion ?? base.postgresVersion,
+    tableSizeHint: override.tableSizeHint ?? base.tableSizeHint,
     rules: { ...(base.rules ?? {}), ...(override.rules ?? {}) },
   };
 }
@@ -234,15 +272,25 @@ function parseFlagValue(args: string[], index: number, name: string): { value: s
   return null;
 }
 
-async function listSqlFiles(dir: string): Promise<string[]> {
+const SKIP_DIRS = new Set(['.git', 'node_modules']);
+
+async function listAllFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of [...entries].sort((a, b) => a.name.localeCompare(b.name))) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) files.push(...(await listSqlFiles(full)));
-    else if (entry.isFile() && entry.name.endsWith('.sql')) files.push(full);
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      files.push(...(await listAllFiles(full)));
+    } else if (entry.isFile()) {
+      files.push(full);
+    }
   }
   return files;
+}
+
+async function listSqlFiles(dir: string): Promise<string[]> {
+  return (await listAllFiles(dir)).filter((file) => file.endsWith('.sql'));
 }
 
 async function readStdinText(): Promise<string> {
@@ -251,31 +299,86 @@ async function readStdinText(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function expandInputs(inputs: string[]): Promise<string[]> {
+export async function expandInputs(inputs: string[], cwd?: string): Promise<string[]> {
   const files: string[] = [];
   for (const input of inputs) {
     if (input === '-') {
       files.push(input);
       continue;
     }
+    if (hasGlobChars(input)) {
+      const base = globBaseDir(input);
+      const rootDir = cwd ? resolve(cwd, base) : base;
+      let info;
+      try {
+        info = await fsStat(rootDir);
+      } catch {
+        continue;
+      }
+      if (!info.isDirectory()) continue;
+      const candidates = await listAllFiles(rootDir);
+      const pattern = input.replace(/\\/g, '/').replace(/^\.\//, '');
+      for (const candidate of candidates) {
+        const rel = cwd ? relative(cwd, candidate) : candidate;
+        if (matchPattern(rel, pattern)) files.push(cwd ? rel : candidate);
+      }
+      continue;
+    }
+    const target = cwd ? resolve(cwd, input) : input;
     let info;
     try {
-      info = await fsStat(input);
+      info = await fsStat(target);
     } catch {
       throw new Error(`Not found: ${input}`);
     }
-    if (info.isDirectory()) files.push(...(await listSqlFiles(input)));
-    else files.push(input);
+    if (info.isDirectory()) {
+      const found = await listSqlFiles(target);
+      files.push(...found.map((file) => (cwd ? relative(cwd, file) : file)));
+    } else {
+      files.push(input);
+    }
   }
   return [...new Set(files)];
 }
 
-/** .sql files changed since a git ref (three-dot diff against the merge base). */
-async function listChangedSql(ref: string): Promise<string[]> {
-  const output = execFileSync('git', ['diff', '--name-only', '--diff-filter=AM', `${ref}...HEAD`, '--', '*.sql'], {
-    encoding: 'utf8',
-  });
+/** .sql files changed since a git ref (three-dot diff against the merge base, with two-dot fallback). */
+export async function listChangedSql(ref: string, cwd?: string): Promise<string[]> {
+  const trimmed = ref.trim();
+  if (!trimmed || trimmed.startsWith('-')) {
+    throw new Error(`Invalid git ref: ${ref}`);
+  }
+  const runDiff = (range: string) =>
+    execFileSync(
+      'git',
+      ['-c', 'core.quotepath=false', 'diff', '--name-only', '--relative', '--diff-filter=ACMR', range, '--', '*.sql'],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+
+  let output: string;
+  try {
+    output = runDiff(`${trimmed}...HEAD`);
+  } catch {
+    try {
+      output = runDiff(`${trimmed}..HEAD`);
+    } catch (error) {
+      const detail = (error as { stderr?: string; message?: string }).stderr?.trim() || (error as Error).message;
+      throw new Error(`${detail} (hint: ensure "${trimmed}" is fetched, e.g. actions/checkout with fetch-depth: 0)`);
+    }
+  }
   return output.split(/\r?\n/).filter(Boolean);
+}
+
+/** Filter changed file paths by optional directory, file, or glob inputs. */
+export function filterChangedByInputs(changed: string[], inputs: string[]): string[] {
+  if (inputs.length === 0) return changed;
+  const normalizedInputs = inputs.map((input) => input.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, ''));
+  if (normalizedInputs.some((prefix) => prefix === '' || prefix === '.')) return changed;
+  return changed.filter((file) => {
+    const target = file.replace(/\\/g, '/').replace(/^\.\//, '');
+    return normalizedInputs.some((prefix) =>
+      hasGlobChars(prefix) ? matchPattern(target, prefix) : target === prefix || target.startsWith(`${prefix}/`),
+    );
+  });
 }
 
 function pretty(report: AnalysisReport, fix: boolean): string {
@@ -311,22 +414,26 @@ function pretty(report: AnalysisReport, fix: boolean): string {
  * GitHub Actions workflow commands: inline annotations on the PR diff.
  * https://docs.github.com/actions/reference/workflow-commands-for-github-actions
  */
-function githubAnnotations(report: AnalysisReport, file: string): string[] {
+export function githubAnnotations(report: AnalysisReport, file: string): string[] {
   const escapeData = (value: string) =>
     value.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
   const escapeProperty = (value: string) => escapeData(value).replace(/:/g, '%3A').replace(/,/g, '%2C');
-  const level = (severity: Severity) =>
-    severity === 'critical' || severity === 'high' ? 'error' : severity === 'medium' ? 'warning' : 'notice';
+  const normalizedFile = file.replace(/\\/g, '/').replace(/^\.\//, '');
+  const level = (severity: Severity, policyAction?: 'warn' | 'error') => {
+    if (policyAction === 'error') return 'error';
+    if (policyAction === 'warn') return 'warning';
+    return severity === 'critical' || severity === 'high' ? 'error' : severity === 'medium' ? 'warning' : 'notice';
+  };
 
   return report.findings.map((finding) => {
     const message = [
       finding.message,
       finding.lock ? `Lock: ${finding.lock.level} (${finding.lock.duration}).` : '',
-      `Fix: ${finding.suggestion}`,
+      finding.suggestion ? `Fix: ${finding.suggestion}` : '',
     ]
       .filter(Boolean)
       .join(' ');
-    return `::${level(finding.severity)} file=${escapeProperty(file)},line=${finding.line},title=${escapeProperty(`${finding.ruleId}: ${finding.title}`)}::${escapeData(message)}`;
+    return `::${level(finding.severity, finding.policyAction)} file=${escapeProperty(normalizedFile)},line=${finding.line},title=${escapeProperty(`${finding.ruleId}: ${finding.title}`)}::${escapeData(message)}`;
   });
 }
 
@@ -363,14 +470,28 @@ export function applyRewrites(
     });
   }
 
-  for (const rewrite of [...rewrites.values()].sort((a, b) => b.line - a.line)) {
-    lines.splice(rewrite.line - 1, rewrite.endLine - rewrite.line + 1, ...rewrite.text.split('\n'));
+  // Group rewrites by overlapping line spans so multiple statements sharing one line never clobber each other.
+  const ordered = [...rewrites.values()].sort((a, b) => a.line - b.line || a.endLine - b.endLine);
+  const merged: Array<{ line: number; endLine: number; texts: string[] }> = [];
+  for (const entry of ordered) {
+    const prev = merged[merged.length - 1];
+    if (prev && entry.line <= prev.endLine) {
+      prev.endLine = Math.max(prev.endLine, entry.endLine);
+      prev.texts.push(entry.text);
+    } else {
+      merged.push({ line: entry.line, endLine: entry.endLine, texts: [entry.text] });
+    }
+  }
+
+  for (const group of merged.reverse()) {
+    const replacement = group.texts.join('\n\n').split('\n');
+    lines.splice(group.line - 1, group.endLine - group.line + 1, ...replacement);
   }
 
   return {
     sql: lines.join('\n'),
     applied: rewrites.size,
-    remaining: report.findings.filter((finding) => !finding.rewrite).length,
+    remaining: Math.max(0, report.findings.length - rewrites.size),
   };
 }
 
@@ -471,89 +592,68 @@ ${sections}
 </html>`;
 }
 
-function printReports(results: FileReport[], format: Format, fix: boolean, io: CliIO): void {
+/** Render a valid empty report for any format when 0 files were analyzed. */
+export function formatEmpty(format: Format, message = 'No migration files checked.'): string {
+  if (format === 'json') return JSON.stringify({ schemaVersion: 1, files: [] }, null, 2);
+  if (format === 'sarif') return formatSarifBatch([], ENGINE_VERSION);
+  if (format === 'junit') return '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n</testsuites>';
+  if (format === 'html') return htmlReport([]);
+  if (format === 'markdown') return `# LockLint report\n\n${message}\n`;
+  if (format === 'github') return `::notice title=LockLint::${message}`;
+  return message;
+}
+
+export function formatReports(results: FileReport[], format: Format, fix: boolean): string {
+  if (results.length === 0) return formatEmpty(format);
   const single = results.length === 1;
   const first = results[0]!;
 
   if (format === 'json') {
-    io.out(
-      single
-        ? JSON.stringify(first.report, null, 2)
-        : JSON.stringify(
-            { schemaVersion: 1, files: results.map(({ file, report }) => ({ file, report })) },
-            null,
-            2,
-          ),
-    );
-    return;
+    return single
+      ? JSON.stringify(first.report, null, 2)
+      : JSON.stringify(
+          { schemaVersion: 1, files: results.map(({ file, report }) => ({ file, report })) },
+          null,
+          2,
+        );
   }
 
   if (format === 'markdown') {
-    io.out(
-      single
-        ? formatMarkdown(first.report)
-        : results
-            .map(({ file, report }) => {
-              const body = formatMarkdown(report).replace(/^# LockLint report\n+/, '');
-              return `### \`${file}\`\n\n${body}`;
-            })
-            .join('\n'),
-    );
-    return;
+    return single
+      ? formatMarkdown(first.report)
+      : results
+          .map(({ file, report }) => {
+            const body = formatMarkdown(report).replace(/^# LockLint report\n+/, '');
+            return `### \`${file}\`\n\n${body}`;
+          })
+          .join('\n');
   }
 
   if (format === 'sarif') {
-    if (single) {
-      io.out(formatSarif(first.report, first.file));
-      return;
-    }
-    const runs = results.flatMap(
-      ({ file, report }) => (JSON.parse(formatSarif(report, file)) as { runs: unknown[] }).runs,
-    );
-    io.out(
-      JSON.stringify(
-        {
-          $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
-          version: '2.1.0',
-          runs,
-        },
-        null,
-        2,
-      ),
-    );
-    return;
+    return formatSarifBatch(results, ENGINE_VERSION);
   }
 
   if (format === 'github') {
-    if (single) {
-      io.out(github(first.report, first.file));
-      return;
-    }
+    if (single) return github(first.report, first.file);
     const lines = results.flatMap(({ file, report }) => githubAnnotations(report, file));
     const failed = results.filter(({ report }) => !report.summary.passesPolicy).length;
     const total = results.reduce((sum, { report }) => sum + report.findings.length, 0);
     lines.push(
       `::notice title=LockLint::${failed ? `${failed} of ${results.length} files fail policy` : 'policy PASS'} · ${total} findings`,
     );
-    io.out(lines.join('\n'));
-    return;
+    return lines.join('\n');
   }
 
-  if (format === 'junit') {
-    io.out(junit(results));
-    return;
-  }
+  if (format === 'junit') return junit(results);
+  if (format === 'html') return htmlReport(results);
 
-  if (format === 'html') {
-    io.out(htmlReport(results));
-    return;
-  }
+  return results
+    .map(({ file, report }) => (single ? pretty(report, fix) : `── ${file} ──\n${pretty(report, fix)}`))
+    .join('\n\n');
+}
 
-  io.out(
-    results
-      .map(({ file, report }) => (single ? pretty(report, fix) : `── ${file} ──\n${pretty(report, fix)}`))
-      .join('\n\n'),
-  );
+function printReports(results: FileReport[], format: Format, fix: boolean, io: CliIO): void {
+  io.out(formatReports(results, format, fix));
 }
 
 /**
@@ -580,8 +680,22 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     return 0;
   }
   if (argv[0] === 'rules') {
-    const formatIndex = argv.indexOf('--format');
-    const rulesFormat = formatIndex === -1 ? 'text' : argv[formatIndex + 1];
+    let rulesFormat: string | undefined = 'text';
+    for (let i = 1; i < argv.length; ) {
+      const arg = argv[i]!;
+      const flag = parseFlagValue(argv, i, '--format');
+      if (flag) {
+        rulesFormat = flag.value;
+        i = flag.next;
+        continue;
+      }
+      if (arg === '--format') {
+        io.err('Missing value for --format. Use text or json.');
+        return 2;
+      }
+      io.err(`Unknown option: ${arg}`);
+      return 2;
+    }
     if (rulesFormat === 'json') {
       io.out(JSON.stringify(RULES, null, 2));
       return 0;
@@ -638,10 +752,18 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       if (arg === '--no-config') {
         doctorNoConfig = true;
       } else if (arg === '--config') {
-        doctorConfig = doctorArgs[++i];
+        const value = doctorArgs[++i];
+        if (value === undefined) {
+          io.err('Missing value for --config.');
+          return 2;
+        }
+        doctorConfig = value;
       } else if (arg.startsWith('--config=')) {
         doctorConfig = arg.slice('--config='.length);
-      } else if (!arg.startsWith('-')) {
+      } else if (arg.startsWith('-')) {
+        io.err(`Unknown option: ${arg}`);
+        return 2;
+      } else {
         targets.push(arg);
       }
     }
@@ -765,10 +887,30 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   let changedFrom: string | undefined;
   const pluginPaths: string[] = [];
 
+  const VALUE_FLAGS = new Set([
+    '--fix-out',
+    '--format',
+    '--fail-on',
+    '--pg',
+    '--size',
+    '--changed-from',
+    '--plugin',
+    '--config',
+    '--policy',
+    '--baseline',
+    '--write-baseline',
+  ]);
+  let endOfOptions = false;
+
   for (let i = 0; i < args.length; ) {
     const arg = args[i]!;
-    if (!arg.startsWith('-') || arg === '-') {
+    if (endOfOptions || !arg.startsWith('-') || arg === '-') {
       inputs.push(arg);
+      i++;
+      continue;
+    }
+    if (arg === '--') {
+      endOfOptions = true;
       i++;
       continue;
     }
@@ -875,6 +1017,10 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       i = writeBaselineFlag.next;
       continue;
     }
+    if (VALUE_FLAGS.has(arg)) {
+      io.err(`Missing value for ${arg}.`);
+      return 2;
+    }
     io.err(`Unknown option: ${arg}`);
     return 2;
   }
@@ -911,8 +1057,9 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       return 2;
     }
     try {
-      const { baseline: _ignored, ...override } = parseConfig(text, policyFile);
-      config = { ...config, ...mergePolicy(config, override) };
+      const loaded = await loadConfig(policyFile, read);
+      const { baseline: _ignored, ...override } = loaded;
+      config = mergeConfig(config, override);
     } catch (error) {
       io.err((error as Error).message);
       return 2;
@@ -920,10 +1067,11 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   }
 
   const policy: PolicyConfig = {
-    ...config,
+    failOn: config.failOn,
+    postgresVersion: config.postgresVersion,
+    tableSizeHint: config.tableSizeHint,
     rules: config.rules ? { ...config.rules } : undefined,
   };
-  delete (policy as ProjectConfig).baseline;
   if (failOn) policy.failOn = failOn;
   if (pg) policy.postgresVersion = pg;
   if (size) policy.tableSizeHint = size;
@@ -937,12 +1085,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       io.err(`Could not list changed files: ${(error as Error).message}`);
       return 2;
     }
-    const prefixes = inputs.map((input) => input.replace(/\\/g, '/').replace(/\/$/, ''));
-    files = changed.filter((file) => {
-      if (prefixes.length === 0) return true;
-      const target = file.replace(/\\/g, '/');
-      return prefixes.some((prefix) => target === prefix || target.startsWith(`${prefix}/`));
-    });
+    files = filterChangedByInputs(changed, inputs);
   } else {
     try {
       files = await expandInputs(inputs);
@@ -959,7 +1102,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
 
   if (files.length === 0) {
     if (changedFrom) {
-      io.out('No changed migration files.');
+      io.out(quiet ? 'No changed migration files.' : formatEmpty(format, 'No changed migration files.'));
       return 0;
     }
     io.err('No .sql migration files found.');

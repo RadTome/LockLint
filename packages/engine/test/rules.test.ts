@@ -96,8 +96,27 @@ describe('severity and context', () => {
     expect(analyzeSql(sql, { postgresVersion: 15 }).findings.find((f) => f.ruleId === 'MS024')?.severity).toBe('info');
   });
 
-  it('flags CONCURRENTLY inside a transaction for DROP INDEX too', () => {
+  it('flags CONCURRENTLY inside a transaction for DROP INDEX, REINDEX, and DETACH PARTITION too', () => {
     expect(ruleIds('BEGIN; DROP INDEX CONCURRENTLY idx; COMMIT;')).toContain('MS006');
+    expect(ruleIds('BEGIN; REINDEX TABLE CONCURRENTLY orders; COMMIT;')).toContain('MS006');
+    expect(ruleIds('BEGIN; ALTER TABLE events DETACH PARTITION events_2025 CONCURRENTLY; COMMIT;')).toContain('MS006');
+  });
+
+  it('generates nullable-first expand/contract rewrite for MS002 when NOT NULL is set', () => {
+    const report = analyzeSql('ALTER TABLE sessions ADD COLUMN token uuid NOT NULL DEFAULT gen_random_uuid();');
+    const ms002 = report.findings.find((f) => f.ruleId === 'MS002');
+    expect(ms002?.rewrite).toContain('ALTER TABLE sessions ADD COLUMN token uuid;');
+    expect(ms002?.rewrite).not.toContain('ADD COLUMN token uuid NOT NULL;');
+    expect(ms002?.rewrite).toContain('VALIDATE CONSTRAINT');
+  });
+
+  it('generates safe rewrites for MS031 through MS034', () => {
+    expect(analyzeSql('LOCK TABLE users IN ACCESS EXCLUSIVE MODE;').findings.find((f) => f.ruleId === 'MS031')?.rewrite).toContain('lock_timeout');
+    expect(analyzeSql('REFRESH MATERIALIZED VIEW daily_stats;').findings.find((f) => f.ruleId === 'MS032')?.rewrite).toContain('CONCURRENTLY');
+    expect(
+      analyzeSql("BEGIN; ALTER TYPE order_status ADD VALUE 'refunded'; COMMIT;", { postgresVersion: 11 }).findings.find((f) => f.ruleId === 'MS033')?.rewrite,
+    ).toContain('ALTER TYPE order_status');
+    expect(analyzeSql('ALTER TABLE events SET UNLOGGED;').findings.find((f) => f.ruleId === 'MS034')?.rewrite).toContain('CREATE UNLOGGED TABLE');
   });
 
   it('generates a safe rewrite for the most dangerous findings', () => {

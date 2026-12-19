@@ -11,4 +11,4 @@ export type { IgnoreDirective } from './suppress.js';
 export { normalizePolicy, applyPolicy, DEFAULT_POLICY } from './policy.js';
 export { scoreFindings, countSeverities } from './score.js';
 export { analyzeSql, ENGINE_VERSION, SCHEMA_VERSION, MAX_SQL_BYTES } from './analyze.js';
-export { formatMarkdown, formatSarif } from './format.js';
+export { formatMarkdown, formatSarif, formatSarifBatch } from './format.js';

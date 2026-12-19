@@ -275,14 +275,48 @@ export function normalizeSql(sql: string): string {
   return stripSqlComments(sql).replace(/\s+/g, ' ').trim();
 }
 
+function unquoteQualified(raw: string): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    while (i < raw.length && (/\s/.test(raw[i]!) || raw[i] === '.')) i++;
+    if (i >= raw.length) break;
+    if (raw[i] === '"') {
+      i++;
+      let segment = '';
+      while (i < raw.length) {
+        if (raw[i] === '"' && raw[i + 1] === '"') {
+          segment += '"';
+          i += 2;
+        } else if (raw[i] === '"') {
+          i++;
+          break;
+        } else {
+          segment += raw[i]!;
+          i++;
+        }
+      }
+      parts.push(segment);
+    } else {
+      let segment = '';
+      while (i < raw.length && !/\s/.test(raw[i]!) && raw[i] !== '.') {
+        segment += raw[i]!;
+        i++;
+      }
+      parts.push(segment);
+    }
+  }
+  return parts.join('.');
+}
+
 function matchIdent(sql: string, pattern: RegExp): string | undefined {
   const m = pattern.exec(sql);
   const raw = m?.[1];
-  return raw ? raw.replace(/\s+/g, '').replace(/^"|"$/g, '') : undefined;
+  return raw ? unquoteQualified(raw) : undefined;
 }
 
 function tableAfter(sql: string, keywordPattern: string): string | undefined {
-  const re = new RegExp(`${keywordPattern}\\s+(?:if\\s+exists\\s+)?(?:only\\s+)?(${QUALIFIED_IDENT})`, 'i');
+  const re = new RegExp(`${keywordPattern}\\s+(?:if\\s+(?:not\\s+)?exists\\s+)?(?:only\\s+)?(${QUALIFIED_IDENT})`, 'i');
   return matchIdent(sql, re);
 }
 
@@ -293,7 +327,7 @@ export function commandLabel(normalized: string): string {
   if (/^create\s+unique\s+index\b/.test(s)) return 'CREATE UNIQUE INDEX';
   if (/^create\s+index\b/.test(s)) return 'CREATE INDEX';
   if (/^drop\s+index\b/.test(s)) return 'DROP INDEX';
-  if (/^create\s+table\b/.test(s)) return 'CREATE TABLE';
+  if (/^create\s+(?:(?:global|local)\s+)?(?:temp(?:orary)?|unlogged)\s+table\b|^create\s+table\b/.test(s)) return 'CREATE TABLE';
   if (/^drop\s+table\b/.test(s)) return 'DROP TABLE';
   if (/^create\s+extension\b/.test(s)) return 'CREATE EXTENSION';
   if (/^create\s+(?:or\s+replace\s+)?function\b/.test(s)) return 'CREATE FUNCTION';
@@ -326,13 +360,15 @@ function objectForStatement(normalized: string): string | undefined {
   if (/^drop\s+index\b/.test(lower)) {
     return matchIdent(s, new RegExp(`index\\s+(?:concurrently\\s+)?(?:if\\s+exists\\s+)?(${QUALIFIED_IDENT})`, 'i'));
   }
-  if (/^create\s+table\b/.test(lower)) return tableAfter(s, 'create\\s+table');
+  if (/^create\s+(?:(?:(?:global|local)\s+)?(?:temp(?:orary)?|unlogged)\s+)?table\b/.test(lower)) {
+    return tableAfter(s, 'create\\s+(?:(?:(?:global|local)\\s+)?(?:temp(?:orary)?|unlogged)\\s+)?table');
+  }
   if (/^drop\s+table\b/.test(lower)) return tableAfter(s, 'drop\\s+table');
   if (/^truncate\b/.test(lower)) return tableAfter(s, 'truncate(?:\\s+table)?');
   if (/^update\b/.test(lower)) return tableAfter(s, 'update');
   if (/^delete\s+from\b/.test(lower)) return tableAfter(s, 'delete\\s+from');
-  if (/^insert\\s+into\\b/.test(lower)) return tableAfter(s, 'insert\\s+into');
-  if (/^create\\s+extension\b/.test(lower)) {
+  if (/^insert\s+into\b/.test(lower)) return tableAfter(s, 'insert\\s+into');
+  if (/^create\s+extension\b/.test(lower)) {
     return matchIdent(s, new RegExp(`extension\\s+(?:if\\s+not\\s+exists\\s+)?(${QUALIFIED_IDENT})`, 'i'));
   }
   if (/^refresh\s+materialized\s+view\b/.test(lower)) {

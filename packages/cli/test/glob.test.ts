@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchPattern } from '../src/glob.js';
+import { globBaseDir, hasGlobChars, matchPattern } from '../src/glob.js';
 
 describe('config glob matcher', () => {
   it('matches directory trees with **', () => {
@@ -23,6 +23,7 @@ describe('config glob matcher', () => {
 
   it('normalizes Windows separators and leading ./', () => {
     expect(matchPattern('db\\migrate\\001.sql', './db/migrate/*.sql')).toBe(true);
+    expect(matchPattern('./db/legacy/001.sql', 'db/legacy/**')).toBe(true);
   });
 
   it('matches single segments with * and ?', () => {
@@ -33,5 +34,16 @@ describe('config glob matcher', () => {
 
   it('does not treat dots as wildcards', () => {
     expect(matchPattern('db/axsql', 'db/a.sql')).toBe(false);
+  });
+
+  it('extracts static base directories for glob patterns', () => {
+    expect(hasGlobChars('db/migrate/*.sql')).toBe(true);
+    expect(hasGlobChars('db/migrate/001.sql')).toBe(false);
+    expect(globBaseDir('db/migrate/**/*.sql')).toBe('db/migrate');
+    expect(globBaseDir('./db/migrate/*.sql')).toBe('db/migrate');
+    expect(globBaseDir('*.sql')).toBe('.');
+    expect(globBaseDir('/var/migrations/*.sql')).toBe('/var/migrations');
+    expect(globBaseDir('/*.sql')).toBe('/');
+    expect(globBaseDir('C:/work/db/*.sql')).toBe('C:/work/db');
   });
 });

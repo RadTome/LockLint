@@ -264,12 +264,20 @@ export function evaluateRules(context: RuleContext): Finding[] {
               : `REFRESH MATERIALIZED VIEW takes ACCESS EXCLUSIVE on ${op.table ?? 'the view'}: readers and writers wait for the entire refresh.`,
             op.details.concurrently ? { severity: 'medium' } : {},
           );
-        } else if (/^reindex\b/i.test(op.raw) && !op.details.concurrently) {
-          add(
-            'MS018',
-            op,
-            'REINDEX without CONCURRENTLY takes strong locks for the whole rebuild.',
-          );
+        } else if (/^reindex\b/i.test(op.raw)) {
+          if (op.details.concurrently && op.inTransaction) {
+            add(
+              'MS006',
+              op,
+              'REINDEX CONCURRENTLY cannot run inside a transaction block.',
+            );
+          } else if (!op.details.concurrently) {
+            add(
+              'MS018',
+              op,
+              'REINDEX without CONCURRENTLY takes strong locks for the whole rebuild.',
+            );
+          }
         }
         break;
       }
@@ -290,7 +298,13 @@ export function evaluateRules(context: RuleContext): Finding[] {
         );
         break;
       case 'attach_partition':
-        if (!op.details.detachConcurrently) {
+        if (op.details.detachConcurrently && op.inTransaction) {
+          add(
+            'MS006',
+            op,
+            'DETACH PARTITION CONCURRENTLY cannot run inside a transaction block.',
+          );
+        } else if (!op.details.detachConcurrently) {
           add(
             'MS025',
             op,
@@ -363,10 +377,15 @@ export function evaluateRules(context: RuleContext): Finding[] {
       return info?.blocksWrites && info.duration !== 'metadata';
     });
     if (blocking.length >= 2) {
+      const first = blocking[0]!;
+      const statementSql = statements[first.statementIndex]?.normalized ?? first.raw;
       add(
         'MS020',
-        blocking[0]!,
+        first,
         `This transaction contains ${blocking.length} blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.`,
+        {
+          rewrite: `-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:\n${statementSql.replace(/;+\s*$/, '')};`,
+        },
       );
     }
   }

@@ -10,11 +10,37 @@ const IDENT = String.raw`(?:"(?:[^"]|"")+"|[\w$]+)`;
 const QUALIFIED_IDENT = String.raw`${IDENT}(?:\s*\.\s*${IDENT})?`;
 
 function unquoteIdent(value: string): string {
-  return value
-    .replace(/\s+/g, '')
-    .replace(/^"/, '')
-    .replace(/"$/, '')
-    .replace(/""/g, '"');
+  const parts: string[] = [];
+  let i = 0;
+  while (i < value.length) {
+    while (i < value.length && (/\s/.test(value[i]!) || value[i] === '.')) i++;
+    if (i >= value.length) break;
+    if (value[i] === '"') {
+      i++;
+      let segment = '';
+      while (i < value.length) {
+        if (value[i] === '"' && value[i + 1] === '"') {
+          segment += '"';
+          i += 2;
+        } else if (value[i] === '"') {
+          i++;
+          break;
+        } else {
+          segment += value[i]!;
+          i++;
+        }
+      }
+      parts.push(segment);
+    } else {
+      let segment = '';
+      while (i < value.length && !/\s/.test(value[i]!) && value[i] !== '.') {
+        segment += value[i]!;
+        i++;
+      }
+      parts.push(segment);
+    }
+  }
+  return parts.join('.');
 }
 
 /** Split on a delimiter at paren depth zero, respecting strings and dollar quotes. */
@@ -205,10 +231,13 @@ function parseAlterTable(statement: SqlStatement): Operation[] {
     base.details.actionCount = actions.length;
     const lower = action.toLowerCase();
 
-    const addColumn = new RegExp(
-      String.raw`^add\s+column\s+(?:if\s+not\s+exists\s+)?(${IDENT})\s+([\s\S]+)$`,
-      'i',
-    ).exec(action);
+    const addConstraintHead = /^add\s+(?:constraint\b|foreign\s+key\b|check\b|primary\s+key\b|unique\b|exclude\b)/i.test(action);
+    const addColumn = !addConstraintHead
+      ? new RegExp(
+          String.raw`^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(${IDENT})\s+([\s\S]+)$`,
+          'i',
+        ).exec(action)
+      : null;
     if (addColumn) {
       const column = unquoteIdent(addColumn[1]!);
       const definition = addColumn[2]!;
@@ -278,8 +307,8 @@ function parseAlterTable(statement: SqlStatement): Operation[] {
       const column = unquoteIdent(alterColumn[1]!);
       const body = alterColumn[2]!.trim();
       const bodyLower = body.toLowerCase();
-      if (/^type\s+/i.test(bodyLower)) {
-        const typeMatch = /^type\s+([\s\S]+?)(?:\s+using\s+([\s\S]+))?$/i.exec(body);
+      if (/^(?:set\s+data\s+)?type\s+/i.test(bodyLower)) {
+        const typeMatch = /^(?:set\s+data\s+)?type\s+([\s\S]+?)(?:\s+using\s+([\s\S]+))?$/i.exec(body);
         const toType = typeMatch?.[1]?.trim() ?? '';
         operations.push({
           ...base,
@@ -297,7 +326,25 @@ function parseAlterTable(statement: SqlStatement): Operation[] {
       continue;
     }
 
-    const renameColumn = new RegExp(String.raw`^rename\s+column\s+(${IDENT})\s+to\s+(${IDENT})`, 'i').exec(action);
+    const renameConstraint = new RegExp(String.raw`^rename\s+constraint\s+(${IDENT})\s+to\s+(${IDENT})`, 'i').exec(action);
+    if (renameConstraint) {
+      operations.push({
+        ...base,
+        kind: 'rename',
+        constraintName: unquoteIdent(renameConstraint[1]!),
+        details: { ...base.details, toType: unquoteIdent(renameConstraint[2]!) },
+      });
+      continue;
+    }
+    if (/^rename\s+to\s+/i.test(lower)) {
+      operations.push({
+        ...base,
+        kind: 'rename',
+        details: { ...base.details, toType: unquoteIdent(action.replace(/^rename\s+to\s+/i, '')) },
+      });
+      continue;
+    }
+    const renameColumn = new RegExp(String.raw`^rename\s+(?:column\s+)?(${IDENT})\s+to\s+(${IDENT})`, 'i').exec(action);
     if (renameColumn) {
       operations.push({
         ...base,
@@ -307,12 +354,8 @@ function parseAlterTable(statement: SqlStatement): Operation[] {
       });
       continue;
     }
-    if (/^rename\s+to\s+/i.test(lower)) {
-      operations.push({ ...base, kind: 'rename', details: { ...base.details, toType: action.replace(/^rename\s+to\s+/i, '') } });
-      continue;
-    }
 
-    const dropColumn = new RegExp(String.raw`^drop\s+column\s+(?:if\s+exists\s+)?(${IDENT})`, 'i').exec(action);
+    const dropColumn = new RegExp(String.raw`^drop\s+(?:column\s+)?(?:if\s+exists\s+)?(${IDENT})`, 'i').exec(action);
     if (dropColumn) {
       operations.push({ ...base, kind: 'drop_column', column: unquoteIdent(dropColumn[1]!) });
       continue;
@@ -424,8 +467,9 @@ export function extractOperations(statement: SqlStatement): Operation[] {
     ];
   }
 
-  if (/^create\s+table\b/.test(lower)) {
-    const createAs = /\bas\s+select\b/i.test(sql) || /\bas\s+table\b/i.test(sql);
+  if (/^create\s+(?:(?:(?:global|local)\s+)?(?:temp(?:orary)?|unlogged)\s+)?table\b/.test(lower)) {
+    const code = codeOnly(sql);
+    const createAs = /\bas\s+select\b/i.test(code) || /\bas\s+table\b/i.test(code);
     return [
       {
         ...base,
@@ -445,26 +489,28 @@ export function extractOperations(statement: SqlStatement): Operation[] {
   }
 
   if (/^update\b/.test(lower) || /^delete\s+from\b/.test(lower)) {
+    const code = codeOnly(sql);
     return [
       {
         ...base,
         kind: 'dml',
         table: statement.objectName,
         details: {
-          hasWhere: /\bwhere\b/i.test(sql),
-          hasLimit: /\blimit\b/i.test(sql),
+          hasWhere: /\bwhere\b/i.test(code),
+          hasLimit: /\blimit\b/i.test(code),
         },
       },
     ];
   }
 
   if (/^insert\s+into\b/.test(lower)) {
+    const code = codeOnly(sql);
     return [
       {
         ...base,
         kind: 'dml',
         table: statement.objectName,
-        details: { insertSelect: /\bselect\b/i.test(sql) },
+        details: { insertSelect: /\bselect\b/i.test(code) },
       },
     ];
   }

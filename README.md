@@ -180,15 +180,18 @@ jobs:
   locklint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: RadToMe/LockLint@v1
         with:
-          path: "db/migrate/*.sql"
+          path: "db/migrate/**/*.sql"
+          changed-from: auto                # check only migrations changed in this PR
           fail-on: high
           format: sarif
           output: locklint.sarif
           comment: true                     # post/update the Markdown report on the PR
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
           sarif_file: locklint.sarif
@@ -202,13 +205,11 @@ The Action lives at the repository root, so any repository can consume it once t
 - uses: <owner>/<repo>@<sha>     # or pin a commit
 ```
 
-Tag a release with `git tag v1 && git push origin v1` (move the `v1` tag on every compatible release). A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs.
+Tag a release with `git tag v1 && git push origin v1` (move the `v1` tag on every compatible release). A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
 
-The Action exposes `exit-code` and `report` outputs, and appends the Markdown report to the job summary when `comment: true`.
+The Action runs directly on GitHub's built-in `node24` runtime with zero runtime dependencies (sub-second startup, works on Linux, macOS, and Windows), appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
 
-> **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. Keep those steps in a separate `pull_request_target` workflow if you need them on fork PRs, or run the Action for log annotations only.
-
-The Action builds the CLI from the source at the pinned ref, so it always matches the version you reference (expect ~30s extra on the first run).
+> **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. LockLint warns gracefully instead of crashing on HTTP 403; use a separate `pull_request_target` workflow if you want PR comments on fork PRs.
 
 ### Engine as a library
 
@@ -242,7 +243,7 @@ See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`
 | `packages/lsp` | Language Server (`locklint-lsp`) for live editor diagnostics |
 | `editors/vscode` | VS Code extension wrapper around the language server |
 | `apps/web` | React + Vite playground, rule catalog, docs and static SEO guides |
-| `action.yml` | Composite GitHub Action (SARIF, PR comments) |
+| `action.yml` | Zero-dependency Node 24 GitHub Action (SARIF, annotations, job summary, PR comments) |
 | `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots and llms.txt |
 | `scripts/e2e-smoke.mjs` | Serves the production build and verifies the deployment artifacts |
 | `docs/` | README banner and the launch kit |

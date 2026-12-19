@@ -29,11 +29,13 @@
   "scripts": {
     "predev": "npm run build:engine && npm run seo",
     "dev": "npm run dev -w @locklint/web",
-    "build": "npm run build:engine && npm run seo && npm run build:web && npm run prerender && npm run build:cli && npm run build:lsp",
+    "build": "npm run build:engine && npm run seo && npm run build:web && npm run prerender && npm run build:cli && npm run build:lsp && npm run build:action",
     "build:engine": "npm run build -w @locklint/engine",
     "build:web": "npm run build -w @locklint/web",
     "build:cli": "npm run build -w locklint",
     "build:lsp": "npm run build -w @locklint/lsp",
+    "build:action": "node scripts/build-action.mjs",
+    "check:action": "node scripts/build-action.mjs --check",
     "seo": "node scripts/generate-seo.mjs",
     "prerender": "node scripts/prerender.mjs",
     "pack:check": "node scripts/pack-check.mjs",
@@ -43,7 +45,7 @@
     "typecheck": "npm run build:engine && npm run typecheck --workspaces --if-present",
     "e2e": "node scripts/e2e-smoke.mjs",
     "sbom": "npm sbom --sbom-format=cyclonedx > sbom.cdx.json",
-    "verify": "npm run test:coverage && npm run typecheck && npm run build && npm run pack:check && npm run e2e"
+    "verify": "npm run test:coverage && npm run typecheck && npm run build && npm run check:action && npm run pack:check && npm run e2e"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^8.0.0",

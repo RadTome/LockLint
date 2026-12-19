@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql, formatMarkdown, formatSarif } from '@locklint/engine';
+import { analyzeSql, formatMarkdown, formatSarif, formatSarifBatch } from '@locklint/engine';
 
 const SQL = `BEGIN;
 ALTER TABLE users ADD COLUMN plan text NOT NULL;
@@ -52,5 +52,40 @@ describe('report formatters', () => {
     expect(formatMarkdown(clean)).toContain('No findings');
     const sarif = JSON.parse(formatSarif(clean)) as { runs: Array<{ results: unknown[] }> };
     expect(sarif.runs[0]?.results).toEqual([]);
+  });
+
+  it('merges multiple files into a single SARIF run and includes custom plugin rules', () => {
+    const plugin = {
+      id: 'ACME001',
+      slug: 'no-drop',
+      title: 'No DROP TABLE',
+      severity: 'critical' as const,
+      category: 'data-loss' as const,
+      summary: 'Never drop tables.',
+      evaluate: ({ operations }: { operations: Array<{ kind: string }> }) =>
+        operations.filter((op) => op.kind === 'drop_table').map((op) => ({ op, message: 'No DROP TABLE.' })),
+    };
+    const r1 = analyzeSql('DROP TABLE legacy;', { plugins: [plugin as never], policy: { rules: { MS013: 'warn' } } });
+    const r2 = analyzeSql('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+    const batch = JSON.parse(
+      formatSarifBatch([
+        { file: 'db/001.sql', report: r1 },
+        { file: 'db/002.sql', report: r2 },
+      ]),
+    ) as {
+      runs: Array<{
+        tool: { driver: { rules: Array<{ id: string }> } };
+        results: Array<{ ruleId: string; level: string }>;
+        properties: { files: number };
+      }>;
+    };
+    expect(batch.runs).toHaveLength(1);
+    expect(batch.runs[0]?.properties.files).toBe(2);
+    expect(batch.runs[0]?.tool.driver.rules.map((r) => r.id)).toContain('ACME001');
+    expect(batch.runs[0]?.results.find((r) => r.ruleId === 'MS013')?.level).toBe('warning');
+
+    const empty = JSON.parse(formatSarifBatch([])) as { runs: Array<{ results: unknown[] }> };
+    expect(empty.runs).toHaveLength(1);
+    expect(empty.runs[0]?.results).toEqual([]);
   });
 });

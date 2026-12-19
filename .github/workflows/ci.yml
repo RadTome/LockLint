@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -12,11 +15,96 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
+      - name: Verify committed Action bundle is up to date
+        run: npm run check:action
       - run: npm run verify
+      - name: Typecheck VS Code extension
+        run: npm --prefix editors/vscode ci && npm --prefix editors/vscode run typecheck
+
+  action-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create migration fixtures
+        run: |
+          mkdir -p .tmp-action-smoke
+          echo "ALTER TABLE users ADD COLUMN bio text;" > .tmp-action-smoke/001_safe.sql
+          echo "ALTER TABLE users ADD COLUMN plan text NOT NULL;" > .tmp-action-smoke/002_danger.sql
+
+      - name: Check safe migration passes
+        id: safe
+        uses: ./
+        with:
+          path: .tmp-action-smoke/001_safe.sql
+
+      - name: Check SARIF multi-file output
+        id: sarif
+        uses: ./
+        with:
+          path: .tmp-action-smoke/*.sql
+          fail-on: never
+          format: sarif
+          output: .tmp-action-smoke/locklint.sarif
+
+      - name: Check dangerous migration fails policy
+        id: danger
+        continue-on-error: true
+        uses: ./
+        with:
+          path: .tmp-action-smoke/002_danger.sql
+
+      - name: Check empty match still emits valid SARIF
+        id: empty
+        uses: ./
+        with:
+          path: .tmp-action-smoke/none/*.sql
+          format: sarif
+          output: .tmp-action-smoke/empty.sarif
+
+      - name: Assert Action outputs and artifacts
+        env:
+          SAFE_CODE: ${{ steps.safe.outputs.exit-code }}
+          SAFE_PASSED: ${{ steps.safe.outputs.passed }}
+          SAFE_SCORE: ${{ steps.safe.outputs.score }}
+          SAFE_FILES: ${{ steps.safe.outputs.files-checked }}
+          SARIF_REPORT: ${{ steps.sarif.outputs.report }}
+          SARIF_FILES: ${{ steps.sarif.outputs.files-checked }}
+          DANGER_OUTCOME: ${{ steps.danger.outcome }}
+          DANGER_CODE: ${{ steps.danger.outputs.exit-code }}
+          DANGER_PASSED: ${{ steps.danger.outputs.passed }}
+          EMPTY_CODE: ${{ steps.empty.outputs.exit-code }}
+          EMPTY_REPORT: ${{ steps.empty.outputs.report }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const assert = require("node:assert/strict");
+            assert.equal(process.env.SAFE_CODE, "0");
+            assert.equal(process.env.SAFE_PASSED, "true");
+            assert.equal(process.env.SAFE_SCORE, "100");
+            assert.equal(process.env.SAFE_FILES, "1");
+
+            assert.equal(process.env.SARIF_FILES, "2");
+            const sarif = JSON.parse(fs.readFileSync(process.env.SARIF_REPORT, "utf8"));
+            assert.equal(sarif.version, "2.1.0");
+            assert.equal(sarif.runs.length, 1);
+            assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "MS001"));
+
+            assert.equal(process.env.DANGER_OUTCOME, "failure");
+            assert.equal(process.env.DANGER_CODE, "1");
+            assert.equal(process.env.DANGER_PASSED, "false");
+
+            assert.equal(process.env.EMPTY_CODE, "0");
+            const empty = JSON.parse(fs.readFileSync(process.env.EMPTY_REPORT, "utf8"));
+            assert.equal(empty.runs.length, 1);
+            assert.deepEqual(empty.runs[0].results, []);
+            console.log("Action smoke assertions passed.");
+          '

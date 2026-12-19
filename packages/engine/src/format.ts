@@ -67,14 +67,78 @@ const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
   info: 'note',
 };
 
-/** SARIF 2.1.0 output for GitHub code scanning and other CI consumers. */
+function sarifLevelFor(finding: Finding): 'error' | 'warning' | 'note' {
+  if (finding.policyAction === 'error') return 'error';
+  if (finding.policyAction === 'warn') return 'warning';
+  return SARIF_LEVEL[finding.severity];
+}
+
+interface SarifRuleDescriptor {
+  id: string;
+  name: string;
+  shortDescription: { text: string };
+  fullDescription: { text: string };
+  helpUri?: string;
+  defaultConfiguration: { level: 'error' | 'warning' | 'note' };
+}
+
+function buildSarifRule(finding: Finding): SarifRuleDescriptor {
+  const builtIn = RULE_BY_ID.get(finding.ruleId);
+  if (builtIn) {
+    return {
+      id: builtIn.id,
+      name: builtIn.title.replace(/\W+/g, ''),
+      shortDescription: { text: builtIn.summary },
+      fullDescription: { text: builtIn.why },
+      helpUri: `https://radtome.github.io/LockLint/guides/${builtIn.slug}/`,
+      defaultConfiguration: { level: SARIF_LEVEL[builtIn.severity] },
+    };
+  }
+  const summary = finding.suggestion ?? finding.message;
+  return {
+    id: finding.ruleId,
+    name: finding.title.replace(/\W+/g, '') || finding.ruleId,
+    shortDescription: { text: summary },
+    fullDescription: { text: summary },
+    defaultConfiguration: { level: SARIF_LEVEL[finding.severity] },
+  };
+}
+
+function sarifResultFor(finding: Finding, uri: string) {
+  return {
+    ruleId: finding.ruleId,
+    level: sarifLevelFor(finding),
+    message: { text: `${finding.message}${finding.rewrite ? `\n\nSuggested fix:\n${finding.rewrite}` : ''}` },
+    locations: [
+      {
+        physicalLocation: {
+          artifactLocation: { uri },
+          region: { startLine: Math.max(1, finding.line) },
+        },
+      },
+    ],
+    properties: {
+      severity: finding.severity,
+      table: finding.table,
+      column: finding.column,
+      lock: finding.lock?.level,
+    },
+  };
+}
+
+function normalizeSarifUri(file: string): string {
+  return file.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+/** SARIF 2.1.0 output for a single file (GitHub code scanning and CI consumers). */
 export function formatSarif(report: AnalysisReport, file = 'migration.sql'): string {
   // GitHub code scanning matches artifact URIs against repo-relative paths, so
   // callers should pass the migration path as it appears in the repository.
-  const uri = file.replace(/\\/g, '/').replace(/^\.\//, '');
-  const usedRules = [...new Set(report.findings.map((f) => f.ruleId))]
-    .map((id) => RULE_BY_ID.get(id))
-    .filter((rule): rule is NonNullable<typeof rule> => Boolean(rule));
+  const uri = normalizeSarifUri(file);
+  const rulesById = new Map<string, SarifRuleDescriptor>();
+  for (const finding of report.findings) {
+    if (!rulesById.has(finding.ruleId)) rulesById.set(finding.ruleId, buildSarifRule(finding));
+  }
 
   const sarif = {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
@@ -86,39 +150,69 @@ export function formatSarif(report: AnalysisReport, file = 'migration.sql'): str
             name: 'LockLint',
             informationUri: 'https://radtome.github.io/LockLint',
             version: report.engineVersion,
-            rules: usedRules.map((rule) => ({
-              id: rule.id,
-              name: rule.title.replace(/\W+/g, ''),
-              shortDescription: { text: rule.summary },
-              fullDescription: { text: rule.why },
-              helpUri: `https://radtome.github.io/LockLint/guides/${rule.slug}/`,
-              defaultConfiguration: { level: SARIF_LEVEL[rule.severity] },
-            })),
+            rules: [...rulesById.values()],
           },
         },
-        results: report.findings.map((finding) => ({
-          ruleId: finding.ruleId,
-          level: SARIF_LEVEL[finding.severity],
-          message: { text: `${finding.message}${finding.rewrite ? `\n\nSuggested fix:\n${finding.rewrite}` : ''}` },
-          locations: [
-            {
-              physicalLocation: {
-                artifactLocation: { uri },
-                region: { startLine: Math.max(1, finding.line) },
-              },
-            },
-          ],
-          properties: {
-            severity: finding.severity,
-            table: finding.table,
-            column: finding.column,
-            lock: finding.lock?.level,
-          },
-        })),
+        results: report.findings.map((finding) => sarifResultFor(finding, uri)),
         properties: {
           score: report.summary.score,
           grade: report.summary.grade,
           passesPolicy: report.summary.passesPolicy,
+        },
+      },
+    ],
+  };
+  return JSON.stringify(sarif, null, 2);
+}
+
+/**
+ * Single-run SARIF 2.1.0 output for any number of migration files (including 0).
+ *
+ * GitHub Code Scanning enforces a hard limit of 20 runs per SARIF file, so
+ * multi-file checks must emit one run with all results and deduplicated rules.
+ */
+export function formatSarifBatch(
+  entries: Array<{ file: string; report: AnalysisReport }>,
+  engineVersion = '0.1.0',
+): string {
+  if (entries.length === 1) {
+    const only = entries[0]!;
+    return formatSarif(only.report, only.file);
+  }
+  const rulesById = new Map<string, SarifRuleDescriptor>();
+  const results = [];
+  for (const { file, report } of entries) {
+    const uri = normalizeSarifUri(file);
+    for (const finding of report.findings) {
+      if (!rulesById.has(finding.ruleId)) rulesById.set(finding.ruleId, buildSarifRule(finding));
+      results.push(sarifResultFor(finding, uri));
+    }
+  }
+  const version = entries[0]?.report.engineVersion ?? engineVersion;
+  const worstScore = entries.length > 0 ? Math.min(...entries.map((e) => e.report.summary.score)) : 100;
+  const passesPolicy = entries.every((e) => e.report.summary.passesPolicy);
+  const grade =
+    worstScore >= 90 ? 'A' : worstScore >= 75 ? 'B' : worstScore >= 60 ? 'C' : worstScore >= 40 ? 'D' : 'F';
+
+  const sarif = {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'LockLint',
+            informationUri: 'https://radtome.github.io/LockLint',
+            version,
+            rules: [...rulesById.values()],
+          },
+        },
+        results,
+        properties: {
+          files: entries.length,
+          score: worstScore,
+          grade,
+          passesPolicy,
         },
       },
     ],

@@ -22,7 +22,7 @@ CRITICAL MS001  line 2 · users.plan
 ## Options
 
 ```bash
-locklint check migration.sql --format json       # pretty | json | markdown | sarif | github
+locklint check migration.sql --format json       # pretty | json | markdown | sarif | github | junit | html
 locklint check migration.sql --format sarif > locklint.sarif
 locklint check migration.sql --fail-on critical  # critical | high | medium | low | info | never
 locklint check migration.sql --pg 15 --size large

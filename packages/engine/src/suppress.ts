@@ -133,8 +133,10 @@ function collectComments(sql: string): SqlComment[] {
 }
 
 function parseRuleList(rest: string): string[] | null {
-  if (/\ball\b/i.test(rest) || rest.includes('*')) return null;
-  const ids = [...rest.toUpperCase().matchAll(/MS\d{3}/g)].map((match) => match[0]);
+  // Ignore explanatory notes after a trailing comment or opening paren.
+  const head = rest.split(/--|#/)[0]!.split('(')[0]!;
+  if (/\ball\b/i.test(head) || head.includes('*')) return null;
+  const ids = [...head.toUpperCase().matchAll(/\b[A-Z][A-Z0-9_-]*\d+\b/g)].map((match) => match[0]);
   // A directive without rules silences everything for its scope, like ESLint.
   return ids.length > 0 ? ids : null;
 }

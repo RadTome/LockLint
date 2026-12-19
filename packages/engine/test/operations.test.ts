@@ -98,4 +98,32 @@ describe('operation extraction', () => {
   it('returns no operations for transaction control', () => {
     expect(ops('BEGIN; COMMIT; SET lock_timeout = \'5s\';')).toEqual([]);
   });
+
+  it('supports optional COLUMN keyword and SET DATA TYPE syntax', () => {
+    const [added] = ops('ALTER TABLE users ADD plan text NOT NULL;');
+    expect(added?.kind).toBe('add_column');
+    expect(added?.column).toBe('plan');
+    expect(added?.details.notNull).toBe(true);
+
+    const [dropped] = ops('ALTER TABLE users DROP legacy_flag;');
+    expect(dropped?.kind).toBe('drop_column');
+    expect(dropped?.column).toBe('legacy_flag');
+
+    const [renamed] = ops('ALTER TABLE users RENAME email TO email_address;');
+    expect(renamed?.kind).toBe('rename');
+    expect(renamed?.column).toBe('email');
+
+    const [typed] = ops('ALTER TABLE events ALTER COLUMN id SET DATA TYPE bigint;');
+    expect(typed?.kind).toBe('alter_type');
+    expect(typed?.details.toType).toBe('bigint');
+  });
+
+  it('does not confuse WHERE or LIMIT inside string literals with SQL clauses', () => {
+    const [upd] = ops("UPDATE users SET note = 'where did it go';");
+    expect(upd?.details.hasWhere).toBe(false);
+
+    const [del] = ops("DELETE FROM logs WHERE reason = 'rate limit exceeded';");
+    expect(del?.details.hasWhere).toBe(true);
+    expect(del?.details.hasLimit).toBe(false);
+  });
 });

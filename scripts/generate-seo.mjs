@@ -155,7 +155,7 @@ Lock<b>Lint</b></a>
 <main class="wrap">
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> / <a href="/guides/">Guides</a> / <span>${esc(tags[0] ?? title)}</span></nav>
 ${body}
-<div class="cta"><div><h2>Check your migration in 10 seconds.</h2><p>Free, private, browser-based. No account. 30 lock-aware rules.</p></div><a class="button" href="/analyzer">Open the analyzer →</a></div>
+<div class="cta"><div><h2>Check your migration in 10 seconds.</h2><p>Free, private, browser-based. No account. ${RULES.length} lock-aware rules.</p></div><a class="button" href="/analyzer">Open the analyzer →</a></div>
 ${faqHtml}
 </main>
 <footer class="site"><div class="wrap"><p>© 2026 LockLint · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p><p>Static analysis only. It never executes SQL or connects to a database.</p></div></footer>
@@ -306,7 +306,7 @@ function llms(entries) {
 
 ## Product
 - [Migration analyzer](${SITE}/analyzer): paste SQL, get lock modes, severity, score and safe rewrites.
-- [Rule catalog](${SITE}/rules): 30 documented rules (MS001–MS030).
+- [Rule catalog](${SITE}/rules): ${RULES.length} documented rules (${RULES[0]?.id ?? 'MS001'}–${RULES.at(-1)?.id ?? 'MS034'}).
 - [Documentation](${SITE}/docs): CLI, GitHub Action, engine library and policy config.
 - [Source code](https://github.com/RadToMe/LockLint): MIT licensed, free to self-host.
 

@@ -72,7 +72,7 @@ ALTER TABLE users ADD COLUMN plan text NOT NULL;",
       "message": "This transaction contains 3 blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.",
       "operationKind": "add_column",
       "rewrite": "-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
-ADD COLUMN plan text NOT NULL",
+ALTER TABLE users ADD COLUMN plan text NOT NULL;",
       "ruleId": "MS020",
       "severity": "medium",
       "statementIndex": 1,
@@ -94,7 +94,7 @@ ADD COLUMN plan text NOT NULL",
       "message": "CREATE INDEX on users blocks writes for the entire index build.",
       "operationKind": "create_index",
       "rewrite": "-- Run outside a transaction block:
-CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan)",
+CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan);",
       "ruleId": "MS005",
       "severity": "high",
       "statementIndex": 2,
@@ -286,7 +286,7 @@ ALTER TABLE users ADD COLUMN plan text NOT NULL;",
 
 Suggested fix:
 -- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
-ADD COLUMN plan text NOT NULL",
+ALTER TABLE users ADD COLUMN plan text NOT NULL;",
           },
           "properties": {
             "column": "plan",
@@ -315,7 +315,7 @@ ADD COLUMN plan text NOT NULL",
 
 Suggested fix:
 -- Run outside a transaction block:
-CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan)",
+CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan);",
           },
           "properties": {
             "lock": "SHARE",
@@ -512,7 +512,7 @@ Lock: **ACCESS EXCLUSIVE** (scan, blocks reads, blocks writes)
 
 \`\`\`sql
 -- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
-ADD COLUMN plan text NOT NULL
+ALTER TABLE users ADD COLUMN plan text NOT NULL;
 \`\`\`
 
 ---
@@ -531,7 +531,7 @@ Lock: **SHARE** (index_build, blocks writes)
 
 \`\`\`sql
 -- Run outside a transaction block:
-CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan)
+CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan);
 \`\`\`
 
 ---

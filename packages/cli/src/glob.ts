@@ -10,8 +10,29 @@ function escapeRegex(char: string): string {
   return char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
 }
 
+export function hasGlobChars(value: string): boolean {
+  return /[*?]/.test(value);
+}
+
+/** Return the static directory prefix before the first glob wildcard segment. */
+export function globBaseDir(pattern: string): string {
+  const normalized = pattern.replace(/\\/g, '/');
+  const isAbs = normalized.startsWith('/');
+  const drive = /^[A-Za-z]:\//.exec(normalized)?.[0];
+  const rest = drive ? normalized.slice(drive.length) : isAbs ? normalized.slice(1) : normalized;
+  const segments = rest.split('/');
+  const prefix: string[] = [];
+  for (const segment of segments) {
+    if (hasGlobChars(segment)) break;
+    if (segment === '.' && prefix.length === 0 && !isAbs && !drive) continue;
+    prefix.push(segment);
+  }
+  if (prefix.length === 0) return drive ?? (isAbs ? '/' : '.');
+  return `${drive ?? (isAbs ? '/' : '')}${prefix.join('/')}`;
+}
+
 export function matchPattern(path: string, pattern: string): boolean {
-  const target = path.replace(/\\/g, '/');
+  const target = path.replace(/\\/g, '/').replace(/^\.\//, '');
   const sourcePattern = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
 
   let source = '';

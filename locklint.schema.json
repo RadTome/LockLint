@@ -2,8 +2,9 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/RadToMe/LockLint/main/locklint.schema.json",
   "title": "LockLint configuration",
-  "description": "Configuration for the LockLint CLI, stored in .locklint.json (or passed with --config/--policy).",
+  "description": "Configuration for the LockLint CLI and GitHub Action, stored in .locklint.json (or passed with --config/--policy).",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "$schema": {
       "type": "string",
@@ -27,9 +28,9 @@
       "default": "medium"
     },
     "rules": {
-      "description": "Per-rule overrides: off hides a rule, warn keeps it visible but never fails, error always fails.",
+      "description": "Per-rule overrides (built-in MS001-MS034 or custom plugin rule IDs): off hides a rule, warn keeps it visible but never fails, error always fails.",
       "type": "object",
-      "propertyNames": { "pattern": "^MS\\d{3}$" },
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
       "additionalProperties": { "enum": ["off", "warn", "error"] }
     },
     "baseline": {
@@ -45,11 +46,17 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "plugins": {
+      "description": "Custom rule plugin module paths (ESM files exporting a rule plugin or array of plugins).",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "overrides": {
       "description": "Per-path policy overrides, applied in order after the top-level policy.",
       "type": "array",
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": ["files"],
         "properties": {
           "files": {
@@ -62,7 +69,7 @@
           "tableSizeHint": { "enum": ["small", "medium", "large", "huge"] },
           "rules": {
             "type": "object",
-            "propertyNames": { "pattern": "^MS\\d{3}$" },
+            "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
             "additionalProperties": { "enum": ["off", "warn", "error"] }
           }
         }

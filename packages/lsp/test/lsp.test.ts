@@ -33,11 +33,15 @@ describe('LSP framing', () => {
 });
 
 describe('LSP server', () => {
-  it('answers initialize with full document sync', () => {
+  it('answers initialize with full document sync and codeActionProvider', () => {
     const server = new LockLintServer();
     const [response] = server.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
-    const result = response?.result as { capabilities: { textDocumentSync: number }; serverInfo: { name: string } };
+    const result = response?.result as {
+      capabilities: { textDocumentSync: number; codeActionProvider: boolean };
+      serverInfo: { name: string };
+    };
     expect(result.capabilities.textDocumentSync).toBe(1);
+    expect(result.capabilities.codeActionProvider).toBe(true);
     expect(result.serverInfo.name).toBe('locklint');
   });
 
@@ -75,9 +79,10 @@ describe('LSP server', () => {
     expect((closed?.params as { diagnostics: unknown[] }).diagnostics).toHaveLength(0);
   });
 
-  it('offers a quick fix that applies the safe rewrite', () => {
+  it('offers a quick fix that applies the safe rewrite without swallowing the next statement', () => {
     const server = new LockLintServer();
-    open(server, 'file:///fix.sql', 'ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+    const sql = 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\r\nALTER TABLE users ADD COLUMN bio text;';
+    open(server, 'file:///fix.sql', sql);
     const [response] = server.handle({
       jsonrpc: '2.0',
       id: 3,
@@ -90,11 +95,22 @@ describe('LSP server', () => {
     });
     const actions = response?.result as Array<{
       title: string;
-      edit: { changes: Record<string, Array<{ newText: string }>> };
+      edit: {
+        changes: Record<
+          string,
+          Array<{
+            range: { start: { line: number; character: number }; end: { line: number; character: number } };
+            newText: string;
+          }>
+        >;
+      };
     }>;
     const ms001 = actions.find((action) => action.title.includes('MS001'));
     expect(ms001).toBeDefined();
-    expect(ms001?.edit.changes['file:///fix.sql']?.[0]?.newText).toContain('ALTER TABLE users ADD COLUMN plan text;');
+    const edit = ms001?.edit.changes['file:///fix.sql']?.[0];
+    expect(edit?.newText).toContain('ALTER TABLE users ADD COLUMN plan text;');
+    // End stays on line 0 (does not swallow the CRLF before line 1).
+    expect(edit?.range.end).toEqual({ line: 0, character: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;'.length });
   });
 
   it('ignores incomplete change notifications and answers protocol requests', () => {

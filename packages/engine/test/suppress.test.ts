@@ -55,4 +55,22 @@ ALTER TABLE a ADD COLUMN x text NOT NULL;`);
     const report = analyzeSql(TWO_DANGEROUS, { suppress: [{ ruleId: 'MS001' }] });
     expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(false);
   });
+
+  it('suppresses custom plugin rule IDs without silencing built-in rules', () => {
+    const plugin = {
+      id: 'ACME001',
+      slug: 'no-drop',
+      title: 'No DROP TABLE',
+      severity: 'critical' as const,
+      category: 'data-loss' as const,
+      summary: 'No drop.',
+      evaluate: ({ operations }: { operations: Array<{ kind: string; statementIndex: number; line: number; raw: string; inTransaction: boolean; details: Record<string, never> }> }) =>
+        operations.filter((op) => op.kind === 'drop_table').map((op) => ({ op, message: 'No drop' })),
+    };
+    const report = analyzeSql('-- locklint:ignore ACME001 -- ticket SEC-123\nDROP TABLE legacy;', {
+      plugins: [plugin as never],
+    });
+    expect(report.findings.map((f) => f.ruleId)).not.toContain('ACME001');
+    expect(report.findings.map((f) => f.ruleId)).toContain('MS013');
+  });
 });

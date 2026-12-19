@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { analyzeSql, parseSql } from '@locklint/engine';
 import type { Severity } from '@locklint/engine';
 
@@ -100,7 +101,7 @@ export class LockLintServer {
     switch (message.method) {
       case 'initialize':
         respond({
-          capabilities: { textDocumentSync: 1 },
+          capabilities: { textDocumentSync: 1, codeActionProvider: true },
           serverInfo: { name: 'locklint', version: '0.1.0' },
         });
         break;
@@ -162,9 +163,11 @@ export class LockLintServer {
 
   private publish(uri: string): JsonRpcMessage {
     const text = this.documents.get(uri) ?? '';
+    const lines = text.split(/\r?\n/);
     const report = analyzeSql(text);
     const tracked: TrackedDiagnostic[] = report.findings.map((finding) => {
       const line = Math.max(0, finding.line - 1);
+      const lineLength = lines[line]?.length ?? 0;
       const notes = [
         finding.lock ? `Lock: ${finding.lock.level} (${finding.lock.duration}).` : '',
         finding.suggestion ? `Fix: ${finding.suggestion}` : '',
@@ -175,7 +178,7 @@ export class LockLintServer {
         line: finding.line,
         rewrite: finding.rewrite,
         diagnostic: {
-          range: { start: { line, character: 0 }, end: { line, character: 200 } },
+          range: { start: { line, character: 0 }, end: { line, character: Math.max(1, lineLength) } },
           severity: LSP_SEVERITY[finding.severity],
           code: finding.ruleId,
           source: 'locklint',
@@ -194,21 +197,20 @@ export class LockLintServer {
   /** Quick fixes for findings with a generated rewrite inside the requested lines. */
   private codeActions(uri: string, startLine: number, endLine: number): unknown[] {
     const tracked = this.latest.get(uri) ?? [];
-    const lines = (this.documents.get(uri) ?? '').split('\n');
-    const statements = parseSql(this.documents.get(uri) ?? '');
+    const docText = this.documents.get(uri) ?? '';
+    const lines = docText.split(/\r?\n/);
+    const statements = parseSql(docText);
     const actions: unknown[] = [];
 
     for (const entry of tracked) {
       if (!entry.rewrite) continue;
-      const lineIndex = entry.line - 1;
-      if (lineIndex < startLine || lineIndex > endLine) continue;
       const statement = statements.find((item) => entry.line >= item.startLine && entry.line <= item.endLine);
       if (!statement) continue;
-      const lastLine = Math.min(statement.endLine - 1, lines.length - 1);
-      const end =
-        statement.endLine < lines.length
-          ? { line: statement.endLine, character: 0 }
-          : { line: lastLine, character: lines[lastLine]?.length ?? 0 };
+      const stmtStart = statement.startLine - 1;
+      const stmtEnd = statement.endLine - 1;
+      if (stmtEnd < startLine || stmtStart > endLine) continue;
+      const lastLine = Math.min(stmtEnd, Math.max(0, lines.length - 1));
+      const end = { line: lastLine, character: lines[lastLine]?.length ?? 0 };
       actions.push({
         title: `Apply LockLint safe rewrite (${entry.ruleId})`,
         kind: 'quickfix',
@@ -217,7 +219,7 @@ export class LockLintServer {
           changes: {
             [uri]: [
               {
-                range: { start: { line: statement.startLine - 1, character: 0 }, end },
+                range: { start: { line: stmtStart, character: 0 }, end },
                 newText: entry.rewrite,
               },
             ],
@@ -247,6 +249,13 @@ export async function runStdio(): Promise<void> {
   }
 }
 
-const isMain =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) await runStdio();
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
+}
+
+if (isMainModule()) await runStdio();

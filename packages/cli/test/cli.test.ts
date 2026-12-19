@@ -119,9 +119,13 @@ describe('locklint CLI', () => {
     expect(payload.files).toHaveLength(2);
 
     const sarif = JSON.parse((await run(['check', migrations, '--format', 'sarif'])).out) as {
-      runs: Array<{ results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }>;
+      runs: Array<{
+        properties: { files: number };
+        results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }>;
+      }>;
     };
-    expect(sarif.runs).toHaveLength(2);
+    expect(sarif.runs).toHaveLength(1);
+    expect(sarif.runs[0]?.properties.files).toBe(2);
     const uris = sarif.runs.flatMap((r) => r.results.map((x) => x.locations[0]?.physicalLocation.artifactLocation.uri));
     expect(uris.some((uri) => uri?.endsWith('002_bad.sql'))).toBe(true);
 
@@ -381,5 +385,89 @@ describe('locklint CLI', () => {
     expect((await run(['check', join(dir, 'safe.sql'), '--baseline', join(dir, 'missing-baseline.json')])).code).toBe(2);
     expect((await run(['check', join(dir, 'safe.sql'), '--plugin', join(dir, 'missing-plugin.mjs')])).code).toBe(2);
     expect((await run(['unknown'])).code).toBe(2);
+    expect((await run(['rules', '--format'])).code).toBe(2);
+    expect((await run(['doctor', '--config'])).code).toBe(2);
+    expect((await run(['doctor', '--bogus'])).code).toBe(2);
+    expect((await run(['check', join(dir, 'safe.sql'), '--format'])).code).toBe(2);
+  });
+
+  it('expands glob patterns directly and supports -- end-of-options', async () => {
+    const globbed = await run(['check', join(migrations, '*.sql'), '--format', 'json']);
+    expect(globbed.code).toBe(1);
+    const payload = JSON.parse(globbed.out) as { files: Array<{ file: string }> };
+    expect(payload.files).toHaveLength(2);
+
+    const dashFile = join(dir, '-leading-dash.sql');
+    await writeFile(dashFile, 'ALTER TABLE users ADD COLUMN bio text;\n');
+    expect((await run(['check', '--', dashFile])).code).toBe(0);
+  });
+
+  it('validates config policy fields so typos never silently disable checks', async () => {
+    for (const bad of [
+      { failOn: 'urgent' },
+      { postgresVersion: 99 },
+      { tableSizeHint: 'massive' },
+      { rules: { MS001: 'ignore' } },
+      { overrides: [{ files: ['*.sql'], failOn: 'typo' }] },
+    ]) {
+      const cfg = join(dir, `invalid-${Math.random().toString(36).slice(2)}.json`);
+      await writeFile(cfg, JSON.stringify(bad));
+      expect((await run(['check', join(dir, 'safe.sql'), '--config', cfg])).code).toBe(2);
+    }
+  });
+
+  it('emits structured empty output for --changed-from with 0 changed files', async () => {
+    const sarif = await run(['check', '--changed-from', 'origin/main', '--format', 'sarif'], {
+      listChangedSql: async () => [],
+    });
+    expect(sarif.code).toBe(0);
+    const parsed = JSON.parse(sarif.out) as { version: string; runs: Array<{ results: unknown[] }> };
+    expect(parsed.version).toBe('2.1.0');
+    expect(parsed.runs).toHaveLength(1);
+    expect(parsed.runs[0]?.results).toEqual([]);
+
+    const json = await run(['check', '--changed-from', 'origin/main', '--format', 'json'], {
+      listChangedSql: async () => [],
+    });
+    expect(JSON.parse(json.out)).toEqual({ schemaVersion: 1, files: [] });
+
+    const junit = await run(['check', '--changed-from', 'origin/main', '--format', 'junit'], {
+      listChangedSql: async () => [],
+    });
+    expect(junit.out).toContain('<testsuites>');
+
+    const html = await run(['check', '--changed-from', 'origin/main', '--format', 'html'], {
+      listChangedSql: async () => [],
+    });
+    expect(html.out).toContain('<!doctype html>');
+  });
+
+  it('filters --changed-from with ./ prefixes and globs, and supports rules --format=json', async () => {
+    const res = await run(['check', './db/migrate/*.sql', '--changed-from', 'origin/main', '--no-config', '--format', 'json'], {
+      listChangedSql: async () => ['db/migrate/001.sql', 'other/002.sql'],
+      readFile: async () => 'ALTER TABLE users ADD COLUMN bio text;\n',
+    });
+    expect(res.code).toBe(0);
+    const parsed = JSON.parse(res.out) as { summary: { passesPolicy: boolean } };
+    expect(parsed.summary.passesPolicy).toBe(true);
+
+    const rulesEq = await run(['rules', '--format=json']);
+    expect(rulesEq.code).toBe(0);
+    expect(JSON.parse(rulesEq.out)).toHaveLength(RULES.length);
+
+    const help = await run(['--help']);
+    expect(help.out).toContain('locklint help');
+    expect(help.out.toLowerCase()).not.toContain('migrasafe');
+  });
+
+  it('handles --fix-out when two offending statements share one line', async () => {
+    const oneLine = join(dir, 'same-line.sql');
+    const outPath = join(dir, 'same-line-fixed.sql');
+    await writeFile(oneLine, 'CREATE INDEX i1 ON a (x); CREATE INDEX i2 ON b (y);\n');
+    const res = await run(['check', oneLine, '--fix-out', outPath]);
+    expect(res.code).toBe(0);
+    const fixed = await readFile(outPath, 'utf8');
+    expect(fixed).toContain('CREATE INDEX CONCURRENTLY i1 ON a (x);');
+    expect(fixed).toContain('CREATE INDEX CONCURRENTLY i2 ON b (y);');
   });
 });

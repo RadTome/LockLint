@@ -37,9 +37,14 @@ function withoutDefault(definition: string): string {
     .trim();
 }
 
+function withSemicolon(sql: string): string {
+  const trimmed = sql.trim();
+  return trimmed.endsWith(';') ? trimmed : `${trimmed};`;
+}
+
 function addConcurrently(sql: string): string {
-  if (/\bconcurrently\b/i.test(sql)) return sql;
-  return sql.replace(/^(\s*create\s+(?:unique\s+)?index)\s+/i, '$1 CONCURRENTLY ');
+  if (/\bconcurrently\b/i.test(sql)) return withSemicolon(sql);
+  return withSemicolon(sql.replace(/^(\s*create\s+(?:unique\s+)?index)\s+/i, '$1 CONCURRENTLY '));
 }
 
 function columnsInParens(sql: string): string | undefined {
@@ -69,7 +74,7 @@ export function buildRewrite(ruleId: string, op: Operation, options: RewriteOpti
 
   switch (ruleId) {
     case 'MS001': {
-      const type = columnType(op.raw.replace(/^add\s+column\s+(?:if\s+not\s+exists\s+)?(?:"[^"]+"|[\w$]+)\s+/i, ''));
+      const type = columnType(op.raw.replace(/^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s+/i, ''));
       return `-- 1. Add the column as nullable (metadata-only):
 ALTER TABLE ${table} ADD COLUMN ${column} ${type};
 
@@ -83,9 +88,24 @@ ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
 ALTER TABLE ${table} DROP CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn;`;
     }
     case 'MS002': {
-      const def = op.raw.replace(/^add\s+column\s+(?:if\s+not\s+exists\s+)?(?:"[^"]+"|[\w$]+)\s+/i, '');
+      const def = op.raw.replace(/^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s+/i, '');
       const type = columnType(def);
       const defaultExpr = op.details.defaultExpression ?? '<default>';
+      if (op.details.notNull) {
+        const name = `${safeIdent(table)}_${safeIdent(column)}_nn`;
+        return `-- 1. Add the column nullable without its volatile default:
+ALTER TABLE ${table} ADD COLUMN ${column} ${type};
+
+-- 2. Backfill in batches, then re-attach the default for new rows:
+UPDATE ${table} SET ${column} = ${defaultExpr} WHERE ${column} IS NULL;
+ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT ${defaultExpr};
+
+-- 3. Prove NOT NULL with a validated CHECK, then set it:
+ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${column} IS NOT NULL) NOT VALID;
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};
+ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
+ALTER TABLE ${table} DROP CONSTRAINT ${name};`;
+      }
       return `-- 1. Add the column without its volatile default:
 ALTER TABLE ${table} ADD COLUMN ${column} ${withoutDefault(def)};
 
@@ -123,7 +143,7 @@ ${addConcurrently(op.raw)}`;
     }
     case 'MS006': {
       return `-- Remove the BEGIN/COMMIT wrapper (or disable the migration tool's transaction):
-${op.raw}`;
+${withSemicolon(op.raw)}`;
     }
     case 'MS007': {
       const { body, name } = withConstraintName(op, 'fk');
@@ -146,7 +166,7 @@ CREATE UNIQUE INDEX CONCURRENTLY ${name} ON ${table} (${cols});
 ALTER TABLE ${table} ADD CONSTRAINT ${name} ${kind} USING INDEX ${name};`;
     }
     case 'MS010':
-      return op.raw.replace(/^(\s*drop\s+index)\s+/i, '$1 CONCURRENTLY ');
+      return withSemicolon(op.raw.replace(/^(\s*drop\s+index)\s+/i, '$1 CONCURRENTLY '));
     case 'MS011':
       return `-- Expand/contract:
 ALTER TABLE ${table} ADD COLUMN ${column}_new <type>;
@@ -174,16 +194,18 @@ UPDATE ${table} SET <columns> FROM batch WHERE ${table}.id = batch.id;`;
       return `-- Add an explicit predicate (and review it twice):
 ${op.raw} WHERE <condition>;`;
     case 'MS018':
-      return op.raw.replace(
-        /^(\s*reindex(?:\s+\([^)]*\))?\s+(?:index|table|schema|database|system))\s+/i,
-        '$1 CONCURRENTLY ',
+      return withSemicolon(
+        op.raw.replace(
+          /^(\s*reindex(?:\s+\([^)]*\))?\s+(?:index|table|schema|database|system))\s+/i,
+          '$1 CONCURRENTLY ',
+        ),
       );
     case 'MS019':
       return `SET lock_timeout = '5s';
 SET statement_timeout = '0';`;
     case 'MS020':
       return `-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
-${op.raw}`;
+${withSemicolon(op.raw)}`;
     case 'MS021':
       return `ALTER TABLE ${table} ADD COLUMN ${column} <type>;
 -- Backfill in batches, then maintain the value with a trigger or application writes.
@@ -223,6 +245,25 @@ INSERT INTO <target> SELECT ... WHERE id BETWEEN <start> AND <end>;`;
     case 'MS030':
       return `-- Split each action into its own statement so locks are as short as possible:
 ALTER TABLE ${table} ${op.raw};`;
+    case 'MS031':
+      return `-- Avoid explicit locks in migrations. If you must take one, bound lock wait time:
+SET lock_timeout = '3s';
+${withSemicolon(op.raw)}`;
+    case 'MS032':
+      if (op.details.concurrently) {
+        return `-- Run in a scheduled job outside the migration to avoid long-running locks:\n${withSemicolon(op.raw)}`;
+      }
+      return `-- Requires a unique index on ${table}:
+${withSemicolon(op.raw.replace(/^(\s*refresh\s+materialized\s+view)\s+/i, '$1 CONCURRENTLY '))}`;
+    case 'MS033':
+      return `-- Run outside a transaction block on Postgres < 12:
+${withSemicolon(op.raw)}`;
+    case 'MS034': {
+      const persistence = op.details.setLogged === 'unlogged' ? 'UNLOGGED ' : '';
+      return `-- Create a new table with the desired persistence and copy in batches:
+CREATE ${persistence}TABLE ${table}_new (LIKE ${table} INCLUDING ALL);
+-- Backfill in batches, then swap table names in a maintenance window.`;
+    }
     default:
       return undefined;
   }
