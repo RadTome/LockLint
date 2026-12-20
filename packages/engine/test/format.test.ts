@@ -43,7 +43,7 @@ describe('report formatters', () => {
 
   it('keeps the public output contract stable', () => {
     expect({ ...report, engineVersion: 'x' }).toMatchSnapshot();
-    expect(JSON.parse(formatSarif(report, 'db/migrate/001.sql'))).toMatchSnapshot();
+    expect(JSON.parse(formatSarif({ ...report, engineVersion: 'x' }, 'db/migrate/001.sql'))).toMatchSnapshot();
     expect(formatMarkdown(report)).toMatchSnapshot();
   });
 

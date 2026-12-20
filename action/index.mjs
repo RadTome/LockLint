@@ -2855,7 +2855,7 @@ function countSeverities(findings) {
 	return counts;
 }
 // packages/engine/src/analyze.ts
-var ENGINE_VERSION = "1.0.1";
+var ENGINE_VERSION = "1.0.2";
 /** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 var MAX_SQL_BYTES = 102400;
 /** Length of `sql` in UTF-8 bytes (the unit MAX_SQL_BYTES uses). */

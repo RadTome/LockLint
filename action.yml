@@ -1,6 +1,6 @@
-name: 'LockLint'
-description: 'Catch dangerous Postgres migrations before they lock production.'
-author: 'LockLint contributors'
+name: 'LockLint - Postgres Migration Safety'
+description: 'Catch dangerous Postgres migrations before they lock production. Flags risky DDL, lock modes, and safe SQL rewrites.'
+author: 'RadToMe'
 
 branding:
   icon: 'shield'

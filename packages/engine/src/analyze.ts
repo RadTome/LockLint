@@ -15,7 +15,7 @@ import type {
   StatementSummary,
 } from './types.js';
 
-export const ENGINE_VERSION = '1.0.1';
+export const ENGINE_VERSION = '1.0.2';
 export const SCHEMA_VERSION = 1 as const;
 /** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 export const MAX_SQL_BYTES = 100 * 1024;

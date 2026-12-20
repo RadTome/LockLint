@@ -2,7 +2,7 @@
   "name": "locklint-vscode",
   "displayName": "LockLint",
   "description": "Lock-aware diagnostics and quick fixes for Postgres migrations, powered by locklint-lsp.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "RadToMe",
   "license": "MIT",
   "engines": {
