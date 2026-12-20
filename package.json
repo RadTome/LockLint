@@ -7,7 +7,7 @@
   "description": "Lock-aware static analysis for Postgres migrations: engine, CLI, GitHub Action and browser playground.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/RadToMe/LockLint.git"
+    "url": "https://github.com/RadTome/LockLint.git"
   },
   "homepage": "https://radtome.github.io/LockLint",
   "keywords": [

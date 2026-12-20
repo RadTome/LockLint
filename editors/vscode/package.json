@@ -28,7 +28,7 @@
   "homepage": "https://radtome.github.io/LockLint",
   "repository": {
     "type": "git",
-    "url": "https://github.com/RadToMe/LockLint.git",
+    "url": "https://github.com/RadTome/LockLint.git",
     "directory": "editors/vscode"
   },
   "activationEvents": [
