@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { ENGINE_VERSION } from '@locklint/engine';
 import { CodeBlock } from '../components/CodeBlock';
 import { Terminal } from '../components/Icons';
 import { docsArticle, docsFaqPage, siteUrl } from '../lib/structuredData';
@@ -44,7 +45,7 @@ const PRECOMMIT = `# .pre-commit-config.yaml - after the first npm release
 # (the hook installs the locklint package from npm)
 repos:
   - repo: https://github.com/RadToMe/LockLint
-    rev: v0.1.0   # use the latest vX.Y.Z release tag
+    rev: v${ENGINE_VERSION}   # use the latest vX.Y.Z release tag
     hooks:
       - id: locklint`;
 

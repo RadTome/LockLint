@@ -2,14 +2,24 @@
   "name": "locklint-vscode",
   "displayName": "LockLint",
   "description": "Lock-aware diagnostics and quick fixes for Postgres migrations, powered by locklint-lsp.",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "publisher": "RadToMe",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Linters"],
-  "keywords": ["postgres", "postgresql", "sql", "migration", "lsp", "locklint", "locking"],
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "postgres",
+    "postgresql",
+    "sql",
+    "migration",
+    "lsp",
+    "locklint",
+    "locking"
+  ],
   "icon": "icon.png",
   "galleryBanner": {
     "color": "#07080a",
@@ -21,7 +31,9 @@
     "url": "https://github.com/RadToMe/LockLint.git",
     "directory": "editors/vscode"
   },
-  "activationEvents": ["onLanguage:sql"],
+  "activationEvents": [
+    "onLanguage:sql"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "configuration": {

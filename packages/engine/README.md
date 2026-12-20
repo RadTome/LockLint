@@ -2,7 +2,9 @@
 
 Lock-aware static analysis for Postgres migrations. Pure TypeScript: parses SQL, extracts operations, models Postgres lock modes, evaluates 34 rules, scores risk, applies policy and generates safe multi-step rewrites.
 
-**Status:** not yet published to npm. Until the first release, import it from `packages/engine` in the repository.
+```bash
+npm install @locklint/engine
+```
 
 ```ts
 import { analyzeSql } from '@locklint/engine';

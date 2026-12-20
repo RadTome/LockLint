@@ -45,7 +45,7 @@ export interface CliIO {
   listChangedSql?: (ref: string) => Promise<string[]>;
 }
 
-export const CLI_VERSION = '0.1.0';
+export const CLI_VERSION = ENGINE_VERSION;
 
 /** Locale-independent ordering: compare strings by Unicode code point. */
 export function compareCodePoints(a: string, b: string): number {

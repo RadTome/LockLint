@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
 import { Link } from 'react-router-dom';
-import { RULES } from '@locklint/engine';
+import { ENGINE_VERSION, RULES } from '@locklint/engine';
 import { Faq } from '../components/Faq';
 import { ArrowRight, Check, FileCode, Gauge, GitBranch, Github, Lock, ShieldCheck, Spark, Terminal } from '../components/Icons';
 import { LiveDemo } from '../components/LiveDemo';
@@ -264,7 +264,7 @@ export function LandingPage() {
             </div>
             <div className="space-y-3 p-4 font-mono text-[12px] leading-6">
               <p className="text-faint">$ locklint check db/migrate/042_add_plan.sql</p>
-              <p className="text-fg">LockLint 0.1.0 · score 37/100 (F) · severe risk</p>
+              <p className="text-fg">LockLint {ENGINE_VERSION} · score 37/100 (F) · severe risk</p>
               <p className="text-high">CRITICAL MS001 line 2 · users.plan</p>
               <p className="pl-4 text-muted">ADD COLUMN NOT NULL without a default scans every row under ACCESS EXCLUSIVE.</p>
               <p className="text-medium">MEDIUM MS019 line 2 · users.plan</p>

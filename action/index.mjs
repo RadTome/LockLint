@@ -2855,7 +2855,7 @@ function countSeverities(findings) {
 	return counts;
 }
 // packages/engine/src/analyze.ts
-var ENGINE_VERSION = "0.1.0";
+var ENGINE_VERSION = "1.0.1";
 /** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 var MAX_SQL_BYTES = 102400;
 /** Length of `sql` in UTF-8 bytes (the unit MAX_SQL_BYTES uses). */
@@ -3060,7 +3060,7 @@ function formatSarif(report, file = "migration.sql") {
 * GitHub Code Scanning enforces a hard limit of 20 runs per SARIF file, so
 * multi-file checks must emit one run with all results and deduplicated rules.
 */
-function formatSarifBatch(entries, engineVersion = "0.1.0") {
+function formatSarifBatch(entries, engineVersion = ENGINE_VERSION) {
 	if (entries.length === 1) {
 		const only = entries[0];
 		return formatSarif(only.report, only.file);
@@ -3198,6 +3198,7 @@ function matchPattern(path, pattern) {
 	return new RegExp(`^${body}$`).test(target);
 }
 // packages/cli/src/run.ts
+var CLI_VERSION = ENGINE_VERSION;
 /** Locale-independent ordering: compare strings by Unicode code point. */
 function compareCodePoints(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
@@ -3239,6 +3240,7 @@ function sqlSizeLimitError(label, sql) {
 	if (!exceedsSqlLimit(sql)) return null;
 	return `${label}: SQL is ${sqlByteLength(sql)} bytes, which exceeds the ${MAX_SQL_BYTES}-byte (${Math.round(MAX_SQL_BYTES / 1024)} KiB) limit. Split the migration into smaller files or statements.`;
 }
+`${CLI_VERSION}`;
 var SEVERITIES = [
 	"critical",
 	"high",

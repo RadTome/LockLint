@@ -1,6 +1,6 @@
 {
   "name": "locklint",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -36,6 +36,8 @@
     "build:lsp": "npm run build -w @locklint/lsp",
     "build:action": "node scripts/build-action.mjs",
     "check:action": "node scripts/build-action.mjs --check",
+    "version:bump": "node scripts/bump-version.mjs",
+    "check:version": "node scripts/bump-version.mjs --check",
     "seo": "node scripts/generate-seo.mjs",
     "prerender": "node scripts/prerender.mjs",
     "pack:check": "node scripts/pack-check.mjs",

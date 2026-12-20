@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { analyzeSql, exceedsSqlLimit, MAX_SQL_BYTES, parseSql, sqlByteLength } from '@locklint/engine';
+import { analyzeSql, ENGINE_VERSION, exceedsSqlLimit, MAX_SQL_BYTES, parseSql, sqlByteLength } from '@locklint/engine';
 import type { Severity } from '@locklint/engine';
 
 /**
@@ -126,7 +126,7 @@ export class LockLintServer {
       case 'initialize':
         respond({
           capabilities: { textDocumentSync: 1, codeActionProvider: true },
-          serverInfo: { name: 'locklint', version: '0.1.0' },
+          serverInfo: { name: 'locklint', version: ENGINE_VERSION },
         });
         break;
       case 'initialized':

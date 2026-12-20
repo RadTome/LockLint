@@ -1,3 +1,4 @@
+import { ENGINE_VERSION } from './analyze.js';
 import { RULE_BY_ID } from './catalog.js';
 import type { AnalysisReport, Finding, Severity } from './types.js';
 
@@ -173,7 +174,7 @@ export function formatSarif(report: AnalysisReport, file = 'migration.sql'): str
  */
 export function formatSarifBatch(
   entries: Array<{ file: string; report: AnalysisReport }>,
-  engineVersion = '0.1.0',
+  engineVersion = ENGINE_VERSION,
 ): string {
   if (entries.length === 1) {
     const only = entries[0]!;

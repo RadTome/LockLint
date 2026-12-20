@@ -9,7 +9,7 @@ Lock-aware diagnostics and quick fixes for Postgres migrations in VS Code, power
 The extension is not published to the Marketplace yet. Install a packaged VSIX from this directory:
 
 ```bash
-code --install-extension locklint-vscode-0.1.0.vsix
+code --install-extension locklint-vscode-1.0.0.vsix
 ```
 
 Or open the Extensions view, choose **… → Install from VSIX…**, and select the file.
@@ -46,7 +46,7 @@ npm install -g @locklint/lsp
 npm install
 npm run compile
 # press F5 in VS Code to launch an Extension Development Host
-npm run package   # produces locklint-vscode-0.1.0.vsix
+npm run package   # produces locklint-vscode-1.0.0.vsix
 ```
 
 ## Features

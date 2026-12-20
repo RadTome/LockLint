@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
-import { main } from '../src/run.js';
+import { CLI_VERSION, main } from '../src/run.js';
 import type { CliIO } from '../src/run.js';
 import { normalizePath, parseBaseline } from '../src/baseline.js';
 import { RULES, MAX_SQL_BYTES } from '@locklint/engine';
@@ -50,7 +50,7 @@ describe('locklint CLI', () => {
     const help = await run([]);
     expect(help.code).toBe(0);
     expect(help.out).toContain('Usage:');
-    expect((await run(['--version'])).out).toBe('0.1.0');
+    expect((await run(['--version'])).out).toBe(CLI_VERSION);
   });
 
   it('lists all rules', async () => {

@@ -18,7 +18,7 @@ No database connection. No account. Your SQL never leaves your machine.
 ```console
 $ locklint check db/migrate/042_add_plan.sql
 
-LockLint 0.1.0  ·  score 45/100 (D)  ·  high risk
+LockLint 1.0.0  ·  score 45/100 (D)  ·  high risk
 2 statements · 3 findings (1 critical, 1 high, 1 medium, 0 low)
 Policy: FAIL (MS001, MS005)
 
@@ -131,7 +131,7 @@ With [pre-commit](https://pre-commit.com), the hook installs the `locklint` npm 
 ```yaml
 repos:
   - repo: https://github.com/RadToMe/LockLint
-    rev: v0.1.0   # the latest vX.Y.Z release tag
+    rev: v1.0.0   # the latest vX.Y.Z release tag
     hooks:
       - id: locklint
 ```
@@ -217,7 +217,7 @@ The Action lives at the repository root, so any repository can consume it. Pin a
 - uses: RadToMe/LockLint@872d4d0b6462148f70360033d7cf26fb4f947239
 ```
 
-Releases use semver tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) triggers on `v*.*.*` (for example `v0.1.0`), so pin `@v0.1.0` once a release exists. The existing `v1` tag points at an older composite action and is not the current code. A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
+Releases use semver tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) triggers on `v*.*.*` (for example `v1.0.0`), so pin `@v1.0.0` once a release exists. The existing `v1` tag points at an older composite action and is not the current code. A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
 
 The Action runs directly on GitHub's built-in `node24` runtime with zero runtime dependencies (sub-second startup, works on Linux, macOS, and Windows), appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
 

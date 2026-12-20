@@ -1,6 +1,6 @@
 {
   "name": "locklint",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "description": "CI-friendly Postgres migration safety checker with pretty, JSON, Markdown, SARIF and GitHub annotation output.",
   "license": "MIT",
   "type": "module",
@@ -8,7 +8,9 @@
     "locklint": "./dist/cli.js"
   },
   "main": "./dist/index.js",
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -18,7 +20,15 @@
     "directory": "packages/cli"
   },
   "homepage": "https://radtome.github.io/LockLint",
-  "keywords": ["postgres", "postgresql", "migration", "cli", "ci", "sarif", "linter"],
+  "keywords": [
+    "postgres",
+    "postgresql",
+    "migration",
+    "cli",
+    "ci",
+    "sarif",
+    "linter"
+  ],
   "publishConfig": {
     "access": "public"
   },

@@ -10,7 +10,7 @@ Postgres people already are.
 - [ ] Confirm the public GitHub description and topics: `postgres`, `postgresql`, `migration`, `database`, `devops`, `ci`, `linter`, `ddl`, `typescript`.
 - [ ] Enable Pages (Source: GitHub Actions) and let `deploy.yml` publish the playground.
 - [ ] Publish the packages: `@locklint/engine` (needs the npm scope), `locklint` (CLI) and `@locklint/lsp`. Set the `NPM_TOKEN` secret. Re-add the npm badge to the README afterwards, and only then flip the npm/npx instructions from "pending" to current.
-- [ ] Tag a semver release so `release.yml` runs: `git tag v0.1.0 && git push origin v0.1.0`, then review the GitHub release. Re-tag `v1` at the same commit only if you want a moving major alias. Tick "Publish this Action to the GitHub Marketplace" (unique name required).
+- [ ] Tag a semver release so `release.yml` runs: `git tag v1.0.0 && git push origin v1.0.0`, then review the GitHub release. Re-tag `v1` at the same commit only if you want a moving major alias. Tick "Publish this Action to the GitHub Marketplace" (unique name required).
 - [ ] Sanity-check the demo on a phone-sized viewport and the README rendering.
 - [ ] Set the GitHub social preview image (Settings → General → Social preview) to `apps/web/public/og.png` (1200×630). The OG/Twitter meta tags already point at `${SITE_URL}/og.png`; the editable source artwork is `docs/og-card.svg`.
 
