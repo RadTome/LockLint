@@ -10,7 +10,7 @@
  * - robots.txt and llms.txt point at the generated content
  */
 import { createServer } from 'node:http';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { extname, join, resolve, sep } from 'node:path';
 import { dirname } from 'node:path';
@@ -43,16 +43,10 @@ function contentType(file) {
   );
 }
 
-async function exists(file) {
-  try {
-    await stat(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-if (!(await exists(join(DIST, 'index.html')))) {
+let indexShell;
+try {
+  indexShell = await readFile(join(DIST, 'index.html'));
+} catch {
   console.error('Production build not found. Run: npm run build');
   process.exit(1);
 }
@@ -74,28 +68,23 @@ const server = createServer(async (request, response) => {
     response.end('forbidden');
     return;
   }
-  if (pathname.endsWith('/')) file = join(file, 'index.html');
-  try {
-    // GitHub Pages resolves /route to route.html and directories to index.html.
-    let info = null;
+  // Open/read candidate files directly without pre-checking existence/stat so
+  // there is no TOCTOU file system race (CodeQL js/file-system-race).
+  const candidates = pathname.endsWith('/')
+    ? [join(file, 'index.html')]
+    : [file, `${file}.html`, join(file, 'index.html')];
+  for (const candidate of candidates) {
     try {
-      info = await stat(file);
+      const data = await readFile(candidate);
+      response.writeHead(200, { 'content-type': contentType(candidate) });
+      response.end(data);
+      return;
     } catch {
-      info = null;
+      // Try the next candidate (ENOENT / EISDIR).
     }
-    if (!info && (await exists(`${file}.html`))) file = `${file}.html`;
-    else if (info?.isDirectory()) {
-      if (await exists(join(file, 'index.html'))) file = join(file, 'index.html');
-      else if (await exists(`${file}.html`)) file = `${file}.html`;
-    }
-    const data = await readFile(file);
-    response.writeHead(200, { 'content-type': contentType(file) });
-    response.end(data);
-  } catch {
-    const shell = await readFile(join(DIST, 'index.html'));
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    response.end(shell);
   }
+  response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  response.end(indexShell);
 });
 
 await new Promise((resolvePromise) => server.listen(0, '127.0.0.1', resolvePromise));
@@ -146,8 +135,16 @@ try {
   check(analyzerHtml.includes('id="root"'), 'analyzer has app root');
   check(analyzerHtml.includes('Migration analyzer'), 'analyzer route is prerendered');
   checkHeadMeta(analyzerHtml, 'analyzer', `${SITE}/analyzer`);
-  check(await exists(join(DIST, '404.html')), '404.html fallback is generated');
-  checkHeadMeta(await readFile(join(DIST, '404.html'), 'utf8'), '404.html', `${SITE}/`);
+  let has404 = false;
+  let html404 = '';
+  try {
+    html404 = await readFile(join(DIST, '404.html'), 'utf8');
+    has404 = true;
+  } catch {
+    has404 = false;
+  }
+  check(has404, '404.html fallback is generated');
+  if (has404) checkHeadMeta(html404, '404.html', `${SITE}/`);
 
   for (const [route, marker] of [
     ['/docs', 'Everything, in one page.'],

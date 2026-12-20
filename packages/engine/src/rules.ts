@@ -379,12 +379,14 @@ export function evaluateRules(context: RuleContext): Finding[] {
     if (blocking.length >= 2) {
       const first = blocking[0]!;
       const statementSql = statements[first.statementIndex]?.normalized ?? first.raw;
+      let end = statementSql.length;
+      while (end > 0 && (statementSql[end - 1] === ';' || /\s/.test(statementSql[end - 1]!))) end--;
       add(
         'MS020',
         first,
         `This transaction contains ${blocking.length} blocking DDL operations; their locks are held until COMMIT, multiplying the outage window.`,
         {
-          rewrite: `-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:\n${statementSql.replace(/;+\s*$/, '')};`,
+          rewrite: `-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:\n${statementSql.slice(0, end)};`,
         },
       );
     }

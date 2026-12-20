@@ -136,7 +136,9 @@ function parseRuleList(rest: string): string[] | null {
   // Ignore explanatory notes after a trailing comment or opening paren.
   const head = rest.split(/--|#/)[0]!.split('(')[0]!;
   if (/\ball\b/i.test(head) || head.includes('*')) return null;
-  const ids = [...head.toUpperCase().matchAll(/\b[A-Z][A-Z0-9_-]*\d+\b/g)].map((match) => match[0]);
+  const ids = [...head.toUpperCase().matchAll(/[A-Z0-9_-]+/g)]
+    .map((match) => match[0])
+    .filter((token) => /^[A-Z]/.test(token) && /\d$/.test(token));
   // A directive without rules silences everything for its scope, like ESLint.
   return ids.length > 0 ? ids : null;
 }

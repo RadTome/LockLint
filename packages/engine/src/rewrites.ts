@@ -1,5 +1,5 @@
 import type { Operation } from './types.js';
-import { codeOnly } from './operations.js';
+import { codeOnly, constraintKeywordIndex, findDefaultKeyword } from './operations.js';
 
 /**
  * Generate safe, multi-step SQL for a finding. These are suggestions, never
@@ -22,19 +22,15 @@ function constraintName(op: Operation, suffix: string): string {
 
 function columnType(definition: string): string {
   const code = codeOnly(definition);
-  const m = /^\s*([\s\S]+?)(?=\s+(?:not\s+null|null\b|default\b|check\b|references\b|primary\s+key\b|unique\b|constraint\b|generated\b|collate\b)|$)/i.exec(
-    code,
-  );
-  return (m?.[1] ?? 'text').trim() || 'text';
+  return code.slice(0, constraintKeywordIndex(code)).trim() || 'text';
 }
 
 function withoutDefault(definition: string): string {
-  return definition
-    .replace(
-      /\s+default\s+[\s\S]*?(?=\s+(?:not\s+null|null\b|check\b|references\b|primary\s+key\b|unique\b|constraint\b|generated\b|collate\b)|$)/i,
-      '',
-    )
-    .trim();
+  const start = findDefaultKeyword(definition);
+  if (start === -1) return definition.trim();
+  const rest = definition.slice(start + 'default'.length);
+  const tail = rest.slice(constraintKeywordIndex(rest, false)).trim();
+  return `${definition.slice(0, start)}${tail ? ` ${tail}` : ''}`.trim();
 }
 
 function withSemicolon(sql: string): string {
@@ -48,8 +44,29 @@ function addConcurrently(sql: string): string {
 }
 
 function columnsInParens(sql: string): string | undefined {
-  const m = /\(([\s\S]+?)\)/.exec(sql);
-  return m?.[1]?.trim();
+  const open = sql.indexOf('(');
+  if (open === -1) return undefined;
+  let depth = 0;
+  let state: 'normal' | 'single' | 'double' = 'normal';
+  for (let i = open; i < sql.length; i++) {
+    const ch = sql[i]!;
+    if (state === 'normal') {
+      if (ch === "'") state = 'single';
+      else if (ch === '"') state = 'double';
+      else if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) return sql.slice(open + 1, i).trim() || undefined;
+      }
+    } else if (state === 'single') {
+      if (ch === "'" && sql[i + 1] === "'") i++;
+      else if (ch === "'") state = 'normal';
+    } else {
+      if (ch === '"' && sql[i + 1] === '"') i++;
+      else if (ch === '"') state = 'normal';
+    }
+  }
+  return undefined;
 }
 
 function addConstraintBody(op: Operation): string {

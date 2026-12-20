@@ -72,5 +72,11 @@ ALTER TABLE a ADD COLUMN x text NOT NULL;`);
     });
     expect(report.findings.map((f) => f.ruleId)).not.toContain('ACME001');
     expect(report.findings.map((f) => f.ruleId)).toContain('MS013');
+
+    const malformed = analyzeSql('-- locklint:ignore MS005, 1ACME001, ACME001_extra\nDROP TABLE legacy;', {
+      plugins: [plugin as never],
+    });
+    expect(malformed.findings.map((f) => f.ruleId)).toContain('ACME001');
+    expect(malformed.findings.map((f) => f.ruleId)).toContain('MS013');
   });
 });

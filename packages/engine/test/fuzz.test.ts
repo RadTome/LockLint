@@ -95,4 +95,21 @@ describe('engine robustness', () => {
     const report = analyzeSql('CREATE INDEX idx ON t (x);'.repeat(120), { maxFindings: 7 });
     expect(report.findings.length).toBeLessThanOrEqual(7);
   });
+
+  it('handles adversarial ReDoS inputs in linear time', () => {
+    const inputs = [
+      `ALTER TABLE t ADD COLUMN c text DEFAULT ${'x '.repeat(5000)}NOT NULL;`,
+      `ALTER TABLE t ADD COLUMN c ${'a '.repeat(5000)};`,
+      `LOCK TABLE t IN ${'SHARE '.repeat(5000)};`,
+      `ALTER TABLE t ADD CONSTRAINT uq UNIQUE (${'('.repeat(5000)};`,
+      `-- locklint:ignore A${'0'.repeat(10000)}z\nDROP TABLE t;`,
+      `BEGIN; ALTER TABLE t ADD COLUMN a int NOT NULL; ALTER TABLE t ADD COLUMN b int NOT NULL${';'.repeat(10000)}`,
+      `ALTER TABLE t ALTER COLUMN c TYPE ${'text '.repeat(5000)}using x;`,
+    ];
+    const start = performance.now();
+    for (const sql of inputs) {
+      expect(() => analyzeSql(sql)).not.toThrow();
+    }
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
 });

@@ -108,6 +108,15 @@ describe('severity and context', () => {
     expect(ms002?.rewrite).toContain('ALTER TABLE sessions ADD COLUMN token uuid;');
     expect(ms002?.rewrite).not.toContain('ADD COLUMN token uuid NOT NULL;');
     expect(ms002?.rewrite).toContain('VALIDATE CONSTRAINT');
+
+    const withNestedDefault = analyzeSql("ALTER TABLE t ADD COLUMN c text DEFAULT coalesce(random()::text, 'not null');");
+    const ms002Nested = withNestedDefault.findings.find((f) => f.ruleId === 'MS002');
+    expect(ms002Nested?.rewrite).toContain('ALTER TABLE t ADD COLUMN c text;');
+    expect(ms002Nested?.rewrite).not.toContain("ADD COLUMN c text not null'");
+
+    const withExprUnique = analyzeSql('ALTER TABLE users ADD CONSTRAINT uq UNIQUE (lower(email));');
+    const ms009 = withExprUnique.findings.find((f) => f.ruleId === 'MS009');
+    expect(ms009?.rewrite).toContain('ON users (lower(email));');
   });
 
   it('generates safe rewrites for MS031 through MS034', () => {
