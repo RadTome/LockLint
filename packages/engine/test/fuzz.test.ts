@@ -96,6 +96,13 @@ describe('engine robustness', () => {
     expect(report.findings.length).toBeLessThanOrEqual(7);
   });
 
+  it('stays linear on dollar-heavy input', () => {
+    const sql = `SELECT ${'$'.repeat(100_000)};`;
+    const start = performance.now();
+    expect(() => analyzeSql(sql)).not.toThrow();
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it('handles adversarial ReDoS inputs in linear time', () => {
     const inputs = [
       `ALTER TABLE t ADD COLUMN c text DEFAULT ${'x '.repeat(5000)}NOT NULL;`,

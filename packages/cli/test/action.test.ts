@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MAX_SQL_BYTES } from '@locklint/engine';
 import {
   COMMENT_MARKER,
   formatGithubOutputs,
@@ -274,7 +275,7 @@ describe('GitHub Action runner', () => {
     });
 
     expect(res.exitCode).toBe(0);
-    expect(res.outputs.report).toBe('reports/backend.sarif');
+    expect(res.outputs.report).toBe(join(workspace, 'reports', 'backend.sarif'));
     const sarif = JSON.parse(await readFile(join(workspace, 'reports', 'backend.sarif'), 'utf8')) as {
       runs: Array<{
         results: Array<{
@@ -338,7 +339,7 @@ describe('GitHub Action runner', () => {
     expect(res.exitCode).toBe(0);
     expect(res.outputs['exit-code']).toBe('0');
     expect(res.outputs['files-checked']).toBe('0');
-    expect(res.outputs.report).toBe('nested/empty.sarif');
+    expect(res.outputs.report).toBe(join(workspace, 'nested', 'empty.sarif'));
     expect(patched).toBe(true);
 
     const sarif = JSON.parse(await readFile(join(workspace, 'nested', 'empty.sarif'), 'utf8')) as {
@@ -355,7 +356,10 @@ describe('GitHub Action runner', () => {
       INPUT_ANNOTATIONS: 'false',
     });
     expect(failEmpty.exitCode).toBe(1);
+    expect(failEmpty.outputs['exit-code']).toBe('1');
     expect(failEmpty.outputs.passed).toBe('false');
+    expect(failEmpty.outputs.score).toBe('0');
+    expect(failEmpty.logs).toContain('::error title=LockLint::');
     expect(failEmpty.logs).not.toContain('::warning');
   });
 
@@ -631,5 +635,65 @@ describe('GitHub Action runner', () => {
     const badPolicy = join(workspace, 'bad-action-policy.json');
     await writeFile(badPolicy, '{"failOn": "bogus"}');
     expect((await runWithEnv({ INPUT_PATH: 'db/migrate/001_safe.sql', INPUT_POLICY: 'bad-action-policy.json' })).exitCode).toBe(2);
+  });
+
+  it('rejects UTF-16 migration files with exit 2', async () => {
+    const utf16 = join(workspace, 'utf16.sql');
+    await writeFile(utf16, Buffer.from('\uFEFFALTER TABLE users ADD COLUMN plan text NOT NULL;', 'utf16le'));
+    const res = await runWithEnv({ INPUT_PATH: 'utf16.sql' });
+    expect(res.exitCode).toBe(2);
+    expect(res.logs).toMatch(/UTF-16|UTF-8/);
+  });
+
+  it('rejects migration files above the engine SQL byte limit with exit 2', async () => {
+    const oversized = join(workspace, 'oversized.sql');
+    await writeFile(oversized, `-- ${'x'.repeat(MAX_SQL_BYTES)}\nALTER TABLE users ADD COLUMN bio text;\n`);
+    const res = await runWithEnv({ INPUT_PATH: 'oversized.sql' });
+    expect(res.exitCode).toBe(2);
+    expect(res.outputs['exit-code']).toBe('2');
+    expect(res.logs).toContain('oversized.sql');
+    expect(res.logs).toContain(String(MAX_SQL_BYTES));
+
+    // A normal migration still passes.
+    expect((await runWithEnv({ INPUT_PATH: 'db/migrate/001_safe.sql' })).exitCode).toBe(0);
+  });
+
+  it('rejects invalid plugin findings with exit 2', async () => {
+    const plugin = join(workspace, 'bad-finding-plugin.mjs');
+    await writeFile(
+      plugin,
+      `export default {
+  id: 'BADFIND', slug: 'bad-find', title: 'Bad finding', severity: 'high', category: 'hygiene', summary: 'x',
+  evaluate: () => [{ op: { statementIndex: 0, line: 1, kind: 'other', raw: 'x', inTransaction: false, details: {} }, message: 'bad', severity: 'urgent' }],
+};
+`,
+    );
+    const res = await runWithEnv({
+      INPUT_PATH: 'db/migrate/001_safe.sql',
+      INPUT_PLUGINS: 'bad-finding-plugin.mjs',
+    });
+    expect(res.exitCode).toBe(2);
+    expect(res.logs).toContain('BADFIND');
+  });
+
+  it('returns exit 2 instead of throwing when report, summary or output writes fail', async () => {
+    const failingWrite = async () => {
+      throw new Error('disk full');
+    };
+
+    const reportFail = await runWithEnv(
+      { INPUT_PATH: 'db/migrate/001_safe.sql', INPUT_FORMAT: 'sarif', INPUT_OUTPUT: 'reports/x.sarif' },
+      { writeFile: failingWrite },
+    );
+    expect(reportFail.exitCode).toBe(2);
+
+    const summaryFail = await runWithEnv({ INPUT_PATH: 'db/migrate/001_safe.sql' }, { appendFile: failingWrite });
+    expect(summaryFail.exitCode).toBe(2);
+
+    const outputsFail = await runWithEnv(
+      { INPUT_PATH: 'db/migrate/001_safe.sql', INPUT_SUMMARY: 'false' },
+      { appendFile: failingWrite },
+    );
+    expect(outputsFail.exitCode).toBe(2);
   });
 });

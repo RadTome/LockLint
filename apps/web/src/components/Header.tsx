@@ -10,6 +10,9 @@ const NAV = [
   { to: '/docs', label: 'Docs' },
 ];
 
+// The guide library is static HTML generated outside the SPA router.
+const GUIDES_URL = `${import.meta.env.BASE_URL}guides/`;
+
 export function Header() {
   const [open, setOpen] = useState(false);
   const location = useLocation();
@@ -36,6 +39,12 @@ export function Header() {
               {item.label}
             </NavLink>
           ))}
+          <a
+            href={GUIDES_URL}
+            className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-surface-2/70 hover:text-fg"
+          >
+            Guides
+          </a>
         </nav>
         <div className="hidden items-center gap-2 md:flex">
           <a href={REPO_URL} className="btn-quiet" aria-label="LockLint on GitHub">
@@ -79,6 +88,9 @@ export function Header() {
                 {item.label}
               </NavLink>
             ))}
+            <a href={GUIDES_URL} className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted hover:text-fg">
+              Guides
+            </a>
             <a href={REPO_URL} className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted hover:text-fg">
               GitHub
             </a>

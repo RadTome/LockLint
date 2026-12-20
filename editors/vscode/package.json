@@ -5,12 +5,22 @@
   "version": "0.1.0",
   "publisher": "RadToMe",
   "license": "MIT",
-  "private": true,
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": ["Linters"],
-  "keywords": ["postgres", "sql", "migration", "lsp", "locklint"],
+  "keywords": ["postgres", "postgresql", "sql", "migration", "lsp", "locklint", "locking"],
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#07080a",
+    "theme": "dark"
+  },
+  "homepage": "https://radtome.github.io/LockLint",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RadToMe/LockLint.git",
+    "directory": "editors/vscode"
+  },
   "activationEvents": ["onLanguage:sql"],
   "main": "./out/extension.js",
   "contributes": {
@@ -27,7 +37,9 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "package": "vsce package",
+    "publish": "vsce publish"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
@@ -35,6 +47,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^7.0.2"
   }
 }

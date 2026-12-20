@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql } from '@locklint/engine';
+import { analyzeSql, exceedsSqlLimit, MAX_SQL_BYTES, sqlByteLength } from '@locklint/engine';
 import type { Finding } from '@locklint/engine';
 import { scoreFindings } from '@locklint/engine';
 
@@ -84,6 +84,18 @@ COMMIT;`;
     expect(analyzeSql(sql, { maxFindings: 5 }).findings.length).toBeLessThanOrEqual(5);
   });
 
+  it('keeps the policy verdict when the cap hides the critical finding', () => {
+    const sql = [
+      ...Array.from({ length: 500 }, (_, i) => `ALTER TABLE t${i} ADD COLUMN x int NOT NULL DEFAULT 0;`),
+      'ALTER TABLE last_one ADD COLUMN y int NOT NULL;',
+    ].join('\n');
+    const report = analyzeSql(sql, { maxFindings: 500 });
+    expect(report.findings).toHaveLength(500);
+    expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(false);
+    expect(report.summary.passesPolicy).toBe(false);
+    expect(report.summary.counts.critical).toBe(1);
+  });
+
   it('can exclude info findings', () => {
     const sql = "ALTER TABLE t ADD COLUMN x int NOT NULL DEFAULT 0;";
     expect(analyzeSql(sql, { postgresVersion: 15 }).findings.some((f) => f.ruleId === 'MS024')).toBe(true);
@@ -96,5 +108,16 @@ COMMIT;`;
     const report = analyzeSql('-- comment\nALTER TABLE t ADD COLUMN x int NOT NULL;');
     expect(report.findings[0]?.line).toBe(2);
     expect(report.statements[0]?.line).toBe(2);
+  });
+});
+
+describe('input size guard', () => {
+  it('measures UTF-8 bytes and compares against MAX_SQL_BYTES', () => {
+    expect(sqlByteLength('abc')).toBe(3);
+    expect(sqlByteLength('é')).toBe(2);
+    expect(MAX_SQL_BYTES).toBe(100 * 1024);
+    expect(exceedsSqlLimit('x'.repeat(MAX_SQL_BYTES))).toBe(false);
+    expect(exceedsSqlLimit('x'.repeat(MAX_SQL_BYTES + 1))).toBe(true);
+    expect(exceedsSqlLimit('é'.repeat(MAX_SQL_BYTES / 2 + 1))).toBe(true);
   });
 });

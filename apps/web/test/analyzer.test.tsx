@@ -2,13 +2,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { MAX_SQL_SIZE } from '../src/lib/limits';
 import { AnalyzerPage } from '../src/pages/AnalyzerPage';
 
 afterEach(cleanup);
 
-function renderAnalyzer() {
+function renderAnalyzer(entry = '/analyzer') {
   return render(
-    <MemoryRouter initialEntries={['/analyzer']}>
+    <MemoryRouter initialEntries={[entry]}>
       <AnalyzerPage />
     </MemoryRouter>,
   );
@@ -21,6 +22,10 @@ describe('analyzer workbench', () => {
     expect(screen.getByText('Migration analyzer')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Migration risk score/ })).toBeInTheDocument();
     expect(screen.getByText('Local · never uploaded')).toBeInTheDocument();
+    const versions = Array.from(
+      (screen.getByLabelText('Postgres version') as HTMLSelectElement).options,
+    ).map((option) => Number(option.value));
+    expect(versions).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
   });
 
   it('updates findings when SQL changes', () => {
@@ -72,6 +77,21 @@ describe('analyzer workbench', () => {
     const huge = new File(['x'.repeat(101 * 1024)], 'huge.sql', { type: 'text/plain' });
     fireEvent.change(screen.getByLabelText('Upload a migration file'), { target: { files: [huge] } });
     expect(await screen.findByText(/larger than the 100 KB limit/)).toBeInTheDocument();
+  });
+
+  it('rejects input over the shared SQL size limit', () => {
+    renderAnalyzer();
+    const editor = screen.getByLabelText('Migration SQL') as HTMLTextAreaElement;
+    const before = editor.value;
+    fireEvent.change(editor, { target: { value: 'x'.repeat(MAX_SQL_SIZE + 1) } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/100 KB limit/);
+    expect((screen.getByLabelText('Migration SQL') as HTMLTextAreaElement).value).toBe(before);
+  });
+
+  it('reports an invalid share hash instead of silently loading the sample', () => {
+    renderAnalyzer('/analyzer#s=not-a-valid-token');
+    expect(screen.getByRole('alert')).toHaveTextContent(/share link is invalid/i);
+    expect((screen.getByLabelText('Migration SQL') as HTMLTextAreaElement).value).toBe('');
   });
 
   it('filters findings by severity', () => {

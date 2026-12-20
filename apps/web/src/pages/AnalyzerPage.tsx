@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { Severity, TableSizeHint } from '@locklint/engine';
-import { analyzeSql, formatMarkdown, formatSarif, MAX_SQL_BYTES } from '@locklint/engine';
+import { analyzeSql, formatMarkdown, formatSarif } from '@locklint/engine';
 import { CodeBlock } from '../components/CodeBlock';
 import { FindingCard } from '../components/FindingCard';
 import { ArrowRight, FileCode, Lock, ShieldCheck } from '../components/Icons';
@@ -10,6 +10,7 @@ import { SeverityBadge } from '../components/SeverityBadge';
 import { SqlEditor } from '../components/SqlEditor';
 import { copyText } from '../lib/clipboard';
 import { downloadText } from '../lib/download';
+import { fitsSqlLimit, MAX_SQL_KB, MAX_SQL_SIZE, sqlByteLength } from '../lib/limits';
 import { SAMPLES } from '../lib/samples';
 import { decodeState, DEFAULT_STATE, encodeState } from '../lib/share';
 import type { AnalyzerState } from '../lib/share';
@@ -18,17 +19,20 @@ import { useMeta } from '../lib/useMeta';
 type OutputTab = 'findings' | 'fixes' | 'markdown' | 'json' | 'sarif';
 type SeverityFilter = Severity | 'all';
 
-const PG_VERSIONS = [12, 13, 14, 15, 16, 17, 18];
+// Matches the CLI, Action and JSON schema: Postgres 9-18.
+const PG_VERSIONS = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 const SIZES: TableSizeHint[] = ['small', 'medium', 'large', 'huge'];
 const FAIL_ONS = ['critical', 'high', 'medium', 'low', 'info', 'never'] as const;
 const SEVERITY_FILTERS: SeverityFilter[] = ['all', 'critical', 'high', 'medium', 'low', 'info'];
+const OUTPUT_TABS: OutputTab[] = ['findings', 'fixes', 'markdown', 'json', 'sarif'];
+const INVALID_SHARE_MESSAGE =
+  `This share link is invalid or its migration is over the ${MAX_SQL_KB} KB limit. Paste your SQL or pick a sample instead.`;
 
-function initialState(hash: string): AnalyzerState {
-  if (hash.startsWith('#s=')) {
-    const decoded = decodeState(hash.slice(3));
-    if (decoded) return decoded;
-  }
-  return { ...DEFAULT_STATE, sql: SAMPLES[0]!.sql };
+function readHash(hash: string): { state: AnalyzerState | null; error: string | null } {
+  if (!hash.startsWith('#s=')) return { state: null, error: null };
+  const decoded = decodeState(hash.slice(3));
+  if (!decoded) return { state: null, error: INVALID_SHARE_MESSAGE };
+  return { state: decoded, error: null };
 }
 
 export function AnalyzerPage() {
@@ -37,22 +41,30 @@ export function AnalyzerPage() {
     'Paste a Postgres migration and get lock-aware findings, a risk score, safe rewrites, and JSON/Markdown/SARIF reports. Runs entirely in your browser.',
   );
   const location = useLocation();
-  const [state, setState] = useState<AnalyzerState>(() => initialState(location.hash));
+  const [initialHash] = useState(() => readHash(location.hash));
+  const [state, setState] = useState<AnalyzerState>(
+    () =>
+      initialHash.state ??
+      (initialHash.error ? { ...DEFAULT_STATE } : { ...DEFAULT_STATE, sql: SAMPLES[0]!.sql }),
+  );
   const [tab, setTab] = useState<OutputTab>('findings');
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all');
-  const [activeSample, setActiveSample] = useState<string | null>(SAMPLES[0]?.id ?? null);
+  const [activeSample, setActiveSample] = useState<string | null>(
+    initialHash.state || initialHash.error ? null : (SAMPLES[0]?.id ?? null),
+  );
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [inputError, setInputError] = useState<string | null>(initialHash.error);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Partial<Record<OutputTab, HTMLButtonElement | null>>>({});
 
   async function loadFile(file: File): Promise<void> {
-    if (file.size > MAX_SQL_BYTES) {
-      setFileError(`${file.name} is larger than the ${Math.round(MAX_SQL_BYTES / 1024)} KB limit.`);
+    if (file.size > MAX_SQL_SIZE) {
+      setInputError(`${file.name} is larger than the ${MAX_SQL_KB} KB limit.`);
       return;
     }
-    setFileError(null);
+    setInputError(null);
     setActiveSample(null);
     setShareUrl(null);
     update({ sql: await file.text() });
@@ -61,7 +73,12 @@ export function AnalyzerPage() {
   useEffect(() => {
     if (!location.hash.startsWith('#s=')) return;
     const decoded = decodeState(location.hash.slice(3));
-    if (decoded) setState(decoded);
+    if (decoded) {
+      setState(decoded);
+      setInputError(null);
+    } else {
+      setInputError(INVALID_SHARE_MESSAGE);
+    }
   }, [location.hash]);
 
   const { sql, pg, size, failOn, includeInfo } = state;
@@ -92,7 +109,15 @@ export function AnalyzerPage() {
   const json = useMemo(() => JSON.stringify(report, null, 2), [report]);
 
   async function handleShare() {
-    const token = encodeState(state);
+    let token: string;
+    try {
+      token = encodeState(state);
+    } catch (error) {
+      setShareUrl(null);
+      setInputError(error instanceof Error ? error.message : `This report is too large for a share link (${MAX_SQL_KB} KB limit).`);
+      return;
+    }
+    setInputError(null);
     const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     const url = `${window.location.origin}${base}/analyzer#s=${token}`;
     setShareUrl(url);
@@ -101,13 +126,26 @@ export function AnalyzerPage() {
     if (ok) setTimeout(() => setCopied(false), 1800);
   }
 
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, id: OutputTab) {
+    const index = OUTPUT_TABS.indexOf(id);
+    let next: OutputTab | undefined;
+    if (event.key === 'ArrowRight') next = OUTPUT_TABS[(index + 1) % OUTPUT_TABS.length];
+    else if (event.key === 'ArrowLeft') next = OUTPUT_TABS[(index - 1 + OUTPUT_TABS.length) % OUTPUT_TABS.length];
+    else if (event.key === 'Home') next = OUTPUT_TABS[0];
+    else if (event.key === 'End') next = OUTPUT_TABS[OUTPUT_TABS.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  }
+
   function handleDownload() {
     if (tab === 'json') downloadText('locklint-report.json', json, 'application/json');
     else if (tab === 'sarif') downloadText('locklint-report.sarif', sarif, 'application/json');
     else downloadText('locklint-report.md', markdown, 'text/markdown');
   }
 
-  const bytes = new TextEncoder().encode(sql).length;
+  const bytes = sqlByteLength(sql);
 
   return (
     <div className="container-page py-8 sm:py-10">
@@ -137,6 +175,7 @@ export function AnalyzerPage() {
               setState({ ...DEFAULT_STATE, sql: SAMPLES[0]!.sql });
               setActiveSample(SAMPLES[0]!.id);
               setShareUrl(null);
+              setInputError(null);
             }}
           >
             Reset
@@ -167,6 +206,22 @@ export function AnalyzerPage() {
         </div>
       ) : null}
 
+      {inputError ? (
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-critical/30 bg-critical/10 px-3 py-2 text-[11px] leading-5 text-critical"
+        >
+          <span>{inputError}</span>
+          <button
+            type="button"
+            className="font-semibold underline-offset-2 hover:underline"
+            onClick={() => setInputError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       <div className="mt-6 grid gap-5 xl:grid-cols-[1.18fr_0.82fr]">
         <div
           className={`card p-4 transition ${dragging ? 'ring-2 ring-accent/60' : ''}`}
@@ -193,6 +248,7 @@ export function AnalyzerPage() {
                 type="button"
                 onClick={() => {
                   setActiveSample(sample.id);
+                  setInputError(null);
                   update({ sql: sample.sql });
                 }}
                 className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
@@ -226,7 +282,6 @@ export function AnalyzerPage() {
               }}
             />
           </div>
-          {fileError ? <p className="mt-2 text-[11px] text-critical">{fileError}</p> : null}
 
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <label>
@@ -291,6 +346,11 @@ export function AnalyzerPage() {
             <SqlEditor
               value={sql}
               onChange={(value) => {
+                if (!fitsSqlLimit(value)) {
+                  setInputError(`SQL is larger than the ${MAX_SQL_KB} KB limit; the change was not applied.`);
+                  return;
+                }
+                setInputError(null);
                 setActiveSample(null);
                 update({ sql: value });
               }}
@@ -390,10 +450,17 @@ export function AnalyzerPage() {
             ).map(([id, label]) => (
               <button
                 key={id}
+                ref={(node) => {
+                  tabRefs.current[id] = node;
+                }}
+                id={`tab-${id}`}
                 type="button"
                 role="tab"
                 aria-selected={tab === id}
+                aria-controls="report-panel"
+                tabIndex={tab === id ? 0 : -1}
                 onClick={() => setTab(id)}
+                onKeyDown={(event) => handleTabKeyDown(event, id)}
                 className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
                   tab === id ? 'bg-surface-2 text-fg' : 'text-muted hover:text-fg'
                 }`}
@@ -410,7 +477,7 @@ export function AnalyzerPage() {
           </button>
         </div>
 
-        <div className="p-4">
+        <div id="report-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={0} className="p-4">
           {tab === 'findings' ? (
             <div>
               <div className="flex flex-wrap gap-1.5">

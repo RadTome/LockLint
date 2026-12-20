@@ -56,7 +56,10 @@ export interface AnalyzeOptions {
   tableSizeHint?: TableSizeHint;
   /** Include informational findings in the report. Default true. */
   includeInfo?: boolean;
-  /** Optional cap for very large inputs. Default 500. */
+  /**
+   * Optional cap for the rendered findings list. Default 500. Policy and the
+   * summary are always computed from the full finding set.
+   */
   maxFindings?: number;
   /** Findings to silence programmatically, e.g. from a baseline file. */
   suppress?: Suppression[];
@@ -72,6 +75,10 @@ export interface SqlStatement {
   normalized: string;
   startLine: number;
   endLine: number;
+  /** 0-based inclusive character offset of `raw` in the original SQL. */
+  startOffset: number;
+  /** 0-based exclusive character offset of `raw` in the original SQL. */
+  endOffset: number;
   /** Human command label, e.g. "ALTER TABLE". */
   command: string;
   objectName?: string;
@@ -120,6 +127,8 @@ export interface OperationDetails {
   method?: string;
   partial?: boolean;
   vacuumFull?: boolean;
+  /** True for any VACUUM, including the plain form. */
+  vacuum?: boolean;
   cluster?: boolean;
   detachConcurrently?: boolean;
   attachPartition?: boolean;

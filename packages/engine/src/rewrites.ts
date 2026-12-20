@@ -12,8 +12,36 @@ function safeIdent(value: string | undefined, fallback = 'x'): string {
   return base.slice(0, 50) || fallback;
 }
 
+// Words that cannot be used as bare identifiers in the positions rewrites
+// emit them (table/column names). Kept short: anything unusual is quoted.
+const RESERVED = new Set([
+  'all', 'alter', 'and', 'as', 'begin', 'by', 'case', 'check', 'column', 'commit', 'constraint',
+  'create', 'default', 'delete', 'drop', 'else', 'end', 'false', 'from', 'group', 'having', 'in',
+  'index', 'insert', 'into', 'is', 'join', 'key', 'limit', 'lock', 'materialized', 'mode', 'not',
+  'null', 'offset', 'on', 'or', 'order', 'primary', 'references', 'refresh', 'rollback', 'schema',
+  'select', 'set', 'table', 'then', 'transaction', 'trigger', 'true', 'type', 'union', 'unique',
+  'update', 'user', 'using', 'vacuum', 'values', 'view', 'when', 'where',
+]);
+
+/** Quote an identifier only when leaving it bare would change its meaning. */
+function ident(value: string): string {
+  if (/^[a-z_][a-z0-9_$]*$/.test(value) && !RESERVED.has(value)) return value;
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function qualifiedIdent(value: string): string {
+  return value.split('.').map(ident).join('.');
+}
+
+/** Append a suffix to the last segment of a (possibly qualified) identifier. */
+function appendedIdent(value: string, suffix: string): string {
+  const parts = value.split('.');
+  const last = parts.pop() ?? value;
+  return [...parts, `${last}${suffix}`].map(ident).join('.');
+}
+
 function tableOf(op: Operation): string {
-  return op.table ?? 'your_table';
+  return qualifiedIdent(op.table ?? 'your_table');
 }
 
 function constraintName(op: Operation, suffix: string): string {
@@ -33,9 +61,14 @@ function withoutDefault(definition: string): string {
   return `${definition.slice(0, start)}${tail ? ` ${tail}` : ''}`.trim();
 }
 
+/** Drop trailing statement terminators so a template can append exactly one. */
+function trimSemicolon(text: string): string {
+  return text.trim().replace(/;+\s*$/, '').trim();
+}
+
 function withSemicolon(sql: string): string {
-  const trimmed = sql.trim();
-  return trimmed.endsWith(';') ? trimmed : `${trimmed};`;
+  const trimmed = trimSemicolon(sql);
+  return trimmed ? `${trimmed};` : '';
 }
 
 function addConcurrently(sql: string): string {
@@ -70,11 +103,11 @@ function columnsInParens(sql: string): string | undefined {
 }
 
 function addConstraintBody(op: Operation): string {
-  return op.raw.replace(/^add\s+/i, '').trim();
+  return trimSemicolon(op.raw.replace(/^add\s+/i, ''));
 }
 
 function withConstraintName(op: Operation, suffix: string): { body: string; name: string } {
-  const name = constraintName(op, suffix);
+  const name = ident(trimSemicolon(constraintName(op, suffix)));
   let body = addConstraintBody(op);
   if (!/^constraint\b/i.test(body)) body = `CONSTRAINT ${name} ${body}`;
   return { body, name };
@@ -85,72 +118,79 @@ export interface RewriteOptions {
 }
 
 export function buildRewrite(ruleId: string, op: Operation, options: RewriteOptions = {}): string | undefined {
-  const table = tableOf(op);
+  const tableName = op.table ?? 'your_table';
+  const table = qualifiedIdent(tableName);
+  const tableNew = appendedIdent(tableName, '_new');
   const column = op.column ?? 'column_name';
+  const col = ident(column);
+  const colNew = ident(`${column}_new`);
+  const colOld = ident(`${column}_old`);
   const pg = options.postgresVersion ?? 15;
 
   switch (ruleId) {
     case 'MS001': {
-      const type = columnType(op.raw.replace(/^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s+/i, ''));
+      const type = trimSemicolon(
+        columnType(op.raw.replace(/^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s+/i, '')),
+      );
       return `-- 1. Add the column as nullable (metadata-only):
-ALTER TABLE ${table} ADD COLUMN ${column} ${type};
+ALTER TABLE ${table} ADD COLUMN ${col} ${type};
 
 -- 2. Backfill in batches (repeat until 0 rows):
-UPDATE ${table} SET ${column} = <value> WHERE ${column} IS NULL;
+UPDATE ${table} SET ${col} = <value> WHERE ${col} IS NULL;
 
 -- 3. Prove NOT NULL with a validated CHECK, then set it:
-ALTER TABLE ${table} ADD CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn CHECK (${column} IS NOT NULL) NOT VALID;
-ALTER TABLE ${table} VALIDATE CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn;
-ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
-ALTER TABLE ${table} DROP CONSTRAINT ${safeIdent(table)}_${safeIdent(column)}_nn;`;
+ALTER TABLE ${table} ADD CONSTRAINT ${safeIdent(tableName)}_${safeIdent(column)}_nn CHECK (${col} IS NOT NULL) NOT VALID;
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${safeIdent(tableName)}_${safeIdent(column)}_nn;
+ALTER TABLE ${table} ALTER COLUMN ${col} SET NOT NULL;
+ALTER TABLE ${table} DROP CONSTRAINT ${safeIdent(tableName)}_${safeIdent(column)}_nn;`;
     }
     case 'MS002': {
       const def = op.raw.replace(/^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s+/i, '');
-      const type = columnType(def);
-      const defaultExpr = op.details.defaultExpression ?? '<default>';
+      const type = trimSemicolon(columnType(def));
+      const defaultExpr = trimSemicolon(op.details.defaultExpression ?? '<default>');
       if (op.details.notNull) {
-        const name = `${safeIdent(table)}_${safeIdent(column)}_nn`;
+        const name = `${safeIdent(tableName)}_${safeIdent(column)}_nn`;
         return `-- 1. Add the column nullable without its volatile default:
-ALTER TABLE ${table} ADD COLUMN ${column} ${type};
+ALTER TABLE ${table} ADD COLUMN ${col} ${type};
 
 -- 2. Backfill in batches, then re-attach the default for new rows:
-UPDATE ${table} SET ${column} = ${defaultExpr} WHERE ${column} IS NULL;
-ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT ${defaultExpr};
+UPDATE ${table} SET ${col} = ${defaultExpr} WHERE ${col} IS NULL;
+ALTER TABLE ${table} ALTER COLUMN ${col} SET DEFAULT ${defaultExpr};
 
 -- 3. Prove NOT NULL with a validated CHECK, then set it:
-ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${column} IS NOT NULL) NOT VALID;
+ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${col} IS NOT NULL) NOT VALID;
 ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};
-ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
+ALTER TABLE ${table} ALTER COLUMN ${col} SET NOT NULL;
 ALTER TABLE ${table} DROP CONSTRAINT ${name};`;
       }
       return `-- 1. Add the column without its volatile default:
-ALTER TABLE ${table} ADD COLUMN ${column} ${withoutDefault(def)};
+ALTER TABLE ${table} ADD COLUMN ${col} ${trimSemicolon(withoutDefault(def))};
 
 -- 2. Backfill in batches, then re-attach the default for new rows:
-UPDATE ${table} SET ${column} = ${defaultExpr} WHERE ${column} IS NULL;
-ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT ${defaultExpr};`;
+UPDATE ${table} SET ${col} = ${defaultExpr} WHERE ${col} IS NULL;
+ALTER TABLE ${table} ALTER COLUMN ${col} SET DEFAULT ${defaultExpr};`;
     }
     case 'MS003': {
-      const newType = op.details.toType ?? 'new_type';
+      const newType = trimSemicolon(op.details.toType ?? 'new_type');
       return `-- Expand/contract instead of rewriting the table in place:
-ALTER TABLE ${table} ADD COLUMN ${column}_new ${newType};
+ALTER TABLE ${table} ADD COLUMN ${colNew} ${newType};
 
 -- Dual-write from the application, then backfill in batches:
-UPDATE ${table} SET ${column}_new = ${column} WHERE ${column}_new IS NULL;
+UPDATE ${table} SET ${colNew} = ${col} WHERE ${colNew} IS NULL;
 
 -- Switch reads, then swap names (brief metadata locks):
-ALTER TABLE ${table} RENAME COLUMN ${column} TO ${column}_old;
-ALTER TABLE ${table} RENAME COLUMN ${column}_new TO ${column};
+ALTER TABLE ${table} RENAME COLUMN ${col} TO ${colOld};
+ALTER TABLE ${table} RENAME COLUMN ${colNew} TO ${col};
 
--- Drop ${column}_old after the application stops reading it.`;
+-- Drop ${colOld} after the application stops reading it.`;
     }
     case 'MS004': {
-      const name = `${safeIdent(table)}_${safeIdent(column)}_nn`;
-      return `ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${column} IS NOT NULL) NOT VALID;
+      const name = `${safeIdent(tableName)}_${safeIdent(column)}_nn`;
+      return `ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${col} IS NOT NULL) NOT VALID;
 ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};
 
 -- Postgres 12+ turns this into a metadata-only change:
-ALTER TABLE ${table} ALTER COLUMN ${column} SET NOT NULL;
+ALTER TABLE ${table} ALTER COLUMN ${col} SET NOT NULL;
 ALTER TABLE ${table} DROP CONSTRAINT ${name};`;
     }
     case 'MS005':
@@ -175,8 +215,14 @@ ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};`;
 ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};`;
     }
     case 'MS009': {
-      const cols = columnsInParens(op.raw) ?? column;
-      const name = constraintName(op, op.details.constraintType === 'primary_key' ? 'pk' : 'key');
+      if (op.details.constraintType === 'exclude') {
+        const { body } = withConstraintName(op, 'excl');
+        return `-- EXCLUDE constraints build their index under ACCESS EXCLUSIVE; there is no CONCURRENTLY form:
+ALTER TABLE ${table} ADD ${body};
+-- Schedule this outside peak traffic, or reconsider whether EXCLUDE is required.`;
+      }
+      const cols = columnsInParens(op.raw) ?? col;
+      const name = ident(trimSemicolon(constraintName(op, op.details.constraintType === 'primary_key' ? 'pk' : 'key')));
       const kind = op.details.constraintType === 'primary_key' ? 'PRIMARY KEY' : 'UNIQUE';
       return `-- Run outside a transaction block:
 CREATE UNIQUE INDEX CONCURRENTLY ${name} ON ${table} (${cols});
@@ -186,13 +232,13 @@ ALTER TABLE ${table} ADD CONSTRAINT ${name} ${kind} USING INDEX ${name};`;
       return withSemicolon(op.raw.replace(/^(\s*drop\s+index)\s+/i, '$1 CONCURRENTLY '));
     case 'MS011':
       return `-- Expand/contract:
-ALTER TABLE ${table} ADD COLUMN ${column}_new <type>;
-UPDATE ${table} SET ${column}_new = ${column} WHERE ${column}_new IS NULL; -- batched
+ALTER TABLE ${table} ADD COLUMN ${colNew} <type>;
+UPDATE ${table} SET ${colNew} = ${col} WHERE ${colNew} IS NULL; -- batched
 -- deploy code that dual-writes and reads the new column
-ALTER TABLE ${table} DROP COLUMN ${column};`;
+ALTER TABLE ${table} DROP COLUMN ${col};`;
     case 'MS012':
-      return `-- Confirm no deployed code, view, or report references ${column}, and back up first:
-ALTER TABLE ${table} DROP COLUMN IF EXISTS ${column};`;
+      return `-- Confirm no deployed code, view, or report references ${col}, and back up first:
+ALTER TABLE ${table} DROP COLUMN IF EXISTS ${col};`;
     case 'MS013':
       return `-- Back up first; this is irreversible:
 DROP TABLE IF EXISTS ${table};`;
@@ -209,7 +255,7 @@ WITH batch AS (
 UPDATE ${table} SET <columns> FROM batch WHERE ${table}.id = batch.id;`;
     case 'MS017':
       return `-- Add an explicit predicate (and review it twice):
-${op.raw} WHERE <condition>;`;
+${trimSemicolon(op.raw)} WHERE <condition>;`;
     case 'MS018':
       return withSemicolon(
         op.raw.replace(
@@ -224,26 +270,26 @@ SET statement_timeout = '0';`;
       return `-- Do not hold multiple DDL locks in one transaction. Split into separate migrations:
 ${withSemicolon(op.raw)}`;
     case 'MS021':
-      return `ALTER TABLE ${table} ADD COLUMN ${column} <type>;
+      return `ALTER TABLE ${table} ADD COLUMN ${col} <type>;
 -- Backfill in batches, then maintain the value with a trigger or application writes.
 -- Add the GENERATED clause only after the backfill if you still need it.`;
     case 'MS022':
       return `-- Run VALIDATE in its own migration and monitor duration:
-ALTER TABLE ${table} VALIDATE CONSTRAINT ${op.constraintName ?? '<constraint>'};`;
+ALTER TABLE ${table} VALIDATE CONSTRAINT ${op.constraintName ? ident(trimSemicolon(op.constraintName)) : '<constraint>'};`;
     case 'MS023':
       return '-- Move data online with logical replication, or accept a maintenance window.';
     case 'MS024':
       if (pg < 11) {
         return `-- Postgres ${pg} rewrites the table here. Use the expand/backfill/contract pattern:
-ALTER TABLE ${table} ADD COLUMN ${column} <type>;
-UPDATE ${table} SET ${column} = <default> WHERE ${column} IS NULL; -- batched
-ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT <default>;`;
+ALTER TABLE ${table} ADD COLUMN ${col} <type>;
+UPDATE ${table} SET ${col} = <default> WHERE ${col} IS NULL; -- batched
+ALTER TABLE ${table} ALTER COLUMN ${col} SET DEFAULT <default>;`;
       }
       return `SET lock_timeout = '5s';
-ALTER TABLE ${table} ADD COLUMN ${column} <type> NOT NULL DEFAULT <constant>;
+ALTER TABLE ${table} ADD COLUMN ${col} <type> NOT NULL DEFAULT <constant>;
 
 -- If the default was only for the backfill:
-ALTER TABLE ${table} ALTER COLUMN ${column} DROP DEFAULT;`;
+ALTER TABLE ${table} ALTER COLUMN ${col} DROP DEFAULT;`;
     case 'MS025':
       if (op.details.detachPartition) {
         return `-- Postgres 14+ supports detaching without blocking writes:
@@ -255,13 +301,13 @@ ALTER TABLE ${table} ATTACH PARTITION <partition> FOR VALUES <bounds>;`;
     case 'MS026':
       return 'CREATE EXTENSION IF NOT EXISTS <extension>; -- confirm managed-provider support first';
     case 'MS028':
-      return `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${op.constraintName ?? '<constraint>'};`;
+      return `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${op.constraintName ? ident(trimSemicolon(op.constraintName)) : '<constraint>'};`;
     case 'MS029':
       return `-- Do bulk copies outside the migration, or batch them:
 INSERT INTO <target> SELECT ... WHERE id BETWEEN <start> AND <end>;`;
     case 'MS030':
       return `-- Split each action into its own statement so locks are as short as possible:
-ALTER TABLE ${table} ${op.raw};`;
+ALTER TABLE ${table} ${withSemicolon(op.raw)}`;
     case 'MS031':
       return `-- Avoid explicit locks in migrations. If you must take one, bound lock wait time:
 SET lock_timeout = '3s';
@@ -278,7 +324,7 @@ ${withSemicolon(op.raw)}`;
     case 'MS034': {
       const persistence = op.details.setLogged === 'unlogged' ? 'UNLOGGED ' : '';
       return `-- Create a new table with the desired persistence and copy in batches:
-CREATE ${persistence}TABLE ${table}_new (LIKE ${table} INCLUDING ALL);
+CREATE ${persistence}TABLE ${tableNew} (LIKE ${table} INCLUDING ALL);
 -- Backfill in batches, then swap table names in a maintenance window.`;
     }
     default:

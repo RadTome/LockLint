@@ -1,3 +1,4 @@
+import { isAbsolute, relative } from 'node:path';
 import type { Finding, Suppression } from '@locklint/engine';
 
 /**
@@ -18,7 +19,21 @@ export interface BaselineFile {
   files: Record<string, BaselineEntry[]>;
 }
 
-export function normalizePath(path: string): string {
+/** Locale-independent ordering: compare strings by Unicode code point. */
+export function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Stable baseline key: forward slashes, no `./`, and absolute paths made
+ * relative to the working directory so writing from an absolute input and
+ * matching from a relative one (or vice versa) still suppresses findings.
+ */
+export function normalizePath(path: string, cwd = process.cwd()): string {
+  if (isAbsolute(path)) {
+    const rel = relative(cwd, path).replace(/\\/g, '/');
+    return rel || '.';
+  }
   return path.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
@@ -69,7 +84,7 @@ export function suppressionsFor(baseline: BaselineFile, file: string): Suppressi
 export function withFileEntries(baseline: BaselineFile, file: string, findings: Finding[]): BaselineFile {
   const unique = new Map<string, BaselineEntry>();
   for (const { ruleId, line } of findings) unique.set(`${ruleId}:${line}`, { ruleId, line });
-  const entries = [...unique.values()].sort((a, b) => a.line - b.line || a.ruleId.localeCompare(b.ruleId));
+  const entries = [...unique.values()].sort((a, b) => a.line - b.line || compareCodePoints(a.ruleId, b.ruleId));
 
   const files = { ...baseline.files };
   const key = normalizePath(file);

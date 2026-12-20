@@ -12,7 +12,7 @@
   --color-line-strong: #333d4a;
   --color-fg: #e9edf2;
   --color-muted: #98a3b2;
-  --color-faint: #66707e;
+  --color-faint: #7a8492;
   --color-accent: #c8f56a;
   --color-accent-strong: #a8d94a;
   --color-accent-ink: #101503;
@@ -52,6 +52,9 @@
 }
 
 @layer components {
+  .skip-link {
+    @apply absolute left-2 top-2 z-50 -translate-y-24 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition focus:translate-y-0;
+  }
   .container-page {
     @apply mx-auto w-full max-w-6xl px-5 sm:px-8;
   }

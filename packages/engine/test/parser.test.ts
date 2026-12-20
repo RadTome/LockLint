@@ -77,6 +77,107 @@ SELECT f();`;
     expect(statements[1]?.startLine).toBe(2);
   });
 
+  it('keeps backslash-escaped quotes inside E-strings', () => {
+    const statements = parseSql("SELECT E'it\\'s; still one string'; SELECT 2;");
+    expect(statements).toHaveLength(2);
+    expect(statements[0]?.raw).toContain("it\\'s; still one string");
+    expect(statements[1]?.normalized).toBe('SELECT 2');
+    expect(stripSqlComments("SELECT E'-- not a comment';")).toBe("SELECT E'-- not a comment';");
+    expect(parseSql("SELECT E'line\\nbreak'; SELECT 2;")).toHaveLength(2);
+  });
+
+  it('skips COPY ... FROM stdin data until a lone \\. line', () => {
+    const sql = [
+      'COPY users (id, name) FROM stdin;',
+      '1\talice',
+      '2\t; DROP TABLE users;',
+      '\\.',
+      'ALTER TABLE users ADD COLUMN x int;',
+    ].join('\n');
+    const statements = parseSql(sql);
+    expect(statements).toHaveLength(2);
+    expect(statements.some((s) => /drop\s+table/i.test(s.normalized))).toBe(false);
+    expect(statements[1]?.command).toBe('ALTER TABLE');
+    expect(statements[1]?.startLine).toBe(5);
+
+    // Only an actual COPY ... FROM stdin statement starts a data block.
+    expect(parseSql("SELECT 'copy t from stdin';\nALTER TABLE t ADD COLUMN y int;")).toHaveLength(2);
+    expect(parseSql('COPY t TO stdout;\nSELECT 1;')).toHaveLength(2);
+  });
+
+  it('ignores FROM stdin inside COPY string literals and requires unindented \\.', () => {
+    const fileCopy = "COPY users FROM '/tmp/from stdin.csv'; SELECT 1;";
+    expect(parseSql(fileCopy).map((s) => s.normalized)).toEqual([
+      "COPY users FROM '/tmp/from stdin.csv'",
+      'SELECT 1',
+    ]);
+
+    const whereCopy = "COPY users FROM '/tmp/x.csv' WHERE note = 'from stdin'; SELECT 1;";
+    expect(parseSql(whereCopy).map((s) => s.normalized)).toEqual([
+      "COPY users FROM '/tmp/x.csv' WHERE note = 'from stdin'",
+      'SELECT 1',
+    ]);
+
+    const indentedTerminator = [
+      'COPY users (id) FROM stdin;',
+      '1',
+      '  \\.',
+      'DROP TABLE users;',
+      '\\.',
+      'SELECT 1;',
+    ].join('\n');
+    const stmts = parseSql(indentedTerminator);
+    expect(stmts).toHaveLength(2);
+    expect(stmts[1]?.normalized).toBe('SELECT 1');
+    expect(stmts[1]?.startLine).toBe(6);
+
+    const crlfTerminator = 'COPY users (id) FROM stdin;\r\n1\r\n\\.\r\nSELECT 1;\r\n';
+    const crlfStmts = parseSql(crlfTerminator);
+    expect(crlfStmts).toHaveLength(2);
+    expect(crlfStmts[1]?.normalized).toBe('SELECT 1');
+    expect(crlfStmts[1]?.startLine).toBe(4);
+  });
+
+  it('records exact character offsets even when comments repeat a statement verbatim', () => {
+    const sql = '-- CREATE INDEX i1 ON a (x)\nCREATE INDEX i1 ON a (x);\nSELECT 1;';
+    const statements = parseSql(sql);
+    expect(statements).toHaveLength(2);
+    expect(sql.slice(statements[0]!.startOffset, statements[0]!.endOffset)).toBe(statements[0]!.raw);
+    expect(statements[0]!.startOffset).toBe(sql.indexOf('\n') + 1);
+    expect(sql.slice(statements[1]!.startOffset, statements[1]!.endOffset)).toBe('SELECT 1');
+  });
+
+  it('keeps BEGIN ATOMIC function bodies in one statement', () => {
+    const sql = [
+      'CREATE FUNCTION f() RETURNS int LANGUAGE sql',
+      'BEGIN ATOMIC',
+      '  SELECT CASE WHEN true THEN 1 END;',
+      '  SELECT 2;',
+      'END;',
+      'ALTER TABLE t ADD COLUMN x int;',
+    ].join('\n');
+    const statements = parseSql(sql);
+    expect(statements).toHaveLength(2);
+    expect(statements[0]?.command).toBe('CREATE FUNCTION');
+    expect(statements[0]?.normalized).toContain('END');
+    expect(statements[0]?.inTransaction).toBe(false);
+    expect(statements[1]?.command).toBe('ALTER TABLE');
+    expect(statements[1]?.startLine).toBe(6);
+  });
+
+  it('does not treat BEGIN ATOMIC or its END as transaction control', () => {
+    const sql = [
+      'BEGIN;',
+      'CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END;',
+      'COMMIT;',
+      'ALTER TABLE t ADD COLUMN y int;',
+    ].join('\n');
+    const statements = parseSql(sql);
+    expect(statements.map((s) => s.command)).toEqual(['BEGIN', 'CREATE FUNCTION', 'COMMIT', 'ALTER TABLE']);
+    expect(statements[1]?.inTransaction).toBe(true);
+    expect(statements[3]?.inTransaction).toBe(false);
+  });
+
   it('extracts object names including schema qualification', () => {
     expect(parseSql('ALTER TABLE public.users ADD COLUMN x int;')[0]?.objectName).toBe('public.users');
     expect(parseSql('CREATE INDEX i ON public.orders (id);')[0]?.objectName).toBe('public.orders');

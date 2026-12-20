@@ -1,3 +1,4 @@
+import { dollarQuoteTagLength, isEscapeString } from './parser.js';
 import type { Finding, SqlStatement, Suppression } from './types.js';
 
 /**
@@ -35,6 +36,7 @@ function collectComments(sql: string): SqlComment[] {
   let state: 'normal' | 'single' | 'double' | 'line' | 'block' | 'dollar' = 'normal';
   let blockDepth = 0;
   let dollarTag = '';
+  let escapeString = false;
   let commentText = '';
   let commentLine = 0;
 
@@ -58,17 +60,18 @@ function collectComments(sql: string): SqlComment[] {
         commentLine = line;
         i += 2;
       } else if (ch === "'") {
+        escapeString = isEscapeString(sql, i);
         state = 'single';
         i++;
       } else if (ch === '"') {
         state = 'double';
         i++;
       } else if (ch === '$') {
-        const match = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
-        if (match) {
-          dollarTag = match[0];
+        const tagLength = dollarQuoteTagLength(sql, i);
+        if (tagLength > 0) {
+          dollarTag = sql.slice(i, i + tagLength);
           state = 'dollar';
-          i += dollarTag.length;
+          i += tagLength;
         } else {
           i++;
         }
@@ -106,7 +109,10 @@ function collectComments(sql: string): SqlComment[] {
       }
     } else if (state === 'single') {
       if (ch === '\n') line++;
-      if (ch === "'" && next === "'") i += 2;
+      if (escapeString && ch === '\\' && i + 1 < sql.length) {
+        if (sql[i + 1] === '\n') line++;
+        i += 2;
+      } else if (ch === "'" && next === "'") i += 2;
       else if (ch === "'") {
         state = 'normal';
         i++;
@@ -136,11 +142,13 @@ function parseRuleList(rest: string): string[] | null {
   // Ignore explanatory notes after a trailing comment or opening paren.
   const head = rest.split(/--|#/)[0]!.split('(')[0]!;
   if (/\ball\b/i.test(head) || head.includes('*')) return null;
-  const ids = [...head.toUpperCase().matchAll(/[A-Z0-9_-]+/g)]
+  // A directive without rules silences everything for its scope, like ESLint.
+  if (!head.trim()) return null;
+  // A rule list that contains no known-looking id (e.g. a typo like MS00X)
+  // must not silently expand to every rule: it silences nothing.
+  return [...head.toUpperCase().matchAll(/[A-Z0-9_-]+/g)]
     .map((match) => match[0])
     .filter((token) => /^[A-Z]/.test(token) && /\d$/.test(token));
-  // A directive without rules silences everything for its scope, like ESLint.
-  return ids.length > 0 ? ids : null;
 }
 
 /** Extract ignore directives from SQL comments. */

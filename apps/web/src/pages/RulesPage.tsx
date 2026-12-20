@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import type { Severity } from '@locklint/engine';
 import { RULES } from '@locklint/engine';
 import { RuleCard } from '../components/RuleCard';
+import { rulesItemList, siteUrl } from '../lib/structuredData';
+import { useJsonLd } from '../lib/useJsonLd';
 import { useMeta } from '../lib/useMeta';
 
 const SEVERITIES: Array<Severity | 'all'> = ['all', 'critical', 'high', 'medium', 'low', 'info'];
@@ -11,6 +13,7 @@ export function RulesPage() {
     'Postgres migration rule catalog — LockLint',
     `All ${RULES.length} lock-aware rules for Postgres migrations: table rewrites, ACCESS EXCLUSIVE locks, foreign keys, indexes, backfills, renames, and more.`,
   );
+  useJsonLd([rulesItemList(siteUrl())]);
   const [query, setQuery] = useState('');
   const [severity, setSeverity] = useState<Severity | 'all'>('all');
 
@@ -90,6 +93,8 @@ export function RulesPage() {
       <p className="mt-4 text-xs text-faint" role="status">
         Showing {filtered.length} of {RULES.length} rules
       </p>
+
+      <h2 className="sr-only">Rule results</h2>
 
       {filtered.length === 0 ? (
         <div className="mt-6 rounded-2xl border border-dashed border-line bg-surface/40 p-10 text-center">

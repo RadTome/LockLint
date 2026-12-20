@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { main } from '../src/run.js';
 import type { CliIO } from '../src/run.js';
 import { normalizePath, parseBaseline } from '../src/baseline.js';
-import { RULES } from '@locklint/engine';
+import { RULES, MAX_SQL_BYTES } from '@locklint/engine';
 
 let dir: string;
 let migrations: string;
@@ -477,5 +477,241 @@ describe('locklint CLI', () => {
     expect(res.out).toMatch(/^# LockLint report\n\n\*\*2 files\*\*/);
     expect(res.out).toContain('## `');
     expect(res.out).toContain('### 1. [CRITICAL] MS001');
+  });
+
+  it('preserves an untouched statement sharing a line with a rewritten one', async () => {
+    const file = join(dir, 'same-line-keep.sql');
+    const outPath = join(dir, 'same-line-keep-fixed.sql');
+    await writeFile(
+      file,
+      'ALTER TABLE keep ADD COLUMN fine text; ALTER TABLE users ADD COLUMN plan text NOT NULL;\n',
+    );
+    const res = await run(['check', file, '--fix-out', outPath]);
+    expect(res.code).toBe(0);
+    const fixed = await readFile(outPath, 'utf8');
+    expect(fixed).toContain('ALTER TABLE keep ADD COLUMN fine text;');
+    expect(fixed).toContain('VALIDATE CONSTRAINT');
+  });
+
+  it('keeps CRLF line endings in --fix-out output', async () => {
+    const file = join(dir, 'crlf.sql');
+    const outPath = join(dir, 'crlf-fixed.sql');
+    await writeFile(
+      file,
+      'ALTER TABLE keep ADD COLUMN fine text;\r\nALTER TABLE users ADD COLUMN plan text NOT NULL;\r\n',
+    );
+    await run(['check', file, '--fix-out', outPath]);
+    const fixed = await readFile(outPath, 'utf8');
+    expect(fixed).toContain('ALTER TABLE keep ADD COLUMN fine text;\r\n');
+    expect(fixed.replace(/\r\n/g, '')).not.toContain('\n');
+  });
+
+  it('matches baseline entries whether invoked with absolute or relative paths', async () => {
+    const file = join(dir, 'danger.sql');
+    const relativeFile = relative(process.cwd(), file);
+    expect(relativeFile).not.toBe(file);
+
+    const absoluteBaseline = join(dir, 'absolute-baseline.json');
+    expect((await run(['check', file, '--write-baseline', absoluteBaseline])).code).toBe(0);
+    expect((await run(['check', relativeFile, '--baseline', absoluteBaseline])).code).toBe(0);
+
+    const relativeBaseline = join(dir, 'relative-baseline.json');
+    expect((await run(['check', relativeFile, '--write-baseline', relativeBaseline])).code).toBe(0);
+    expect((await run(['check', file, '--baseline', relativeBaseline])).code).toBe(0);
+  });
+
+  it('rejects invalid plugin findings with exit 2 instead of crashing', async () => {
+    const dangerFile = join(dir, 'danger.sql');
+    const badSeverity = join(dir, 'plugin-bad-severity.mjs');
+    await writeFile(
+      badSeverity,
+      `export default {
+  id: 'BADSEV', slug: 'bad-sev', title: 'Bad severity', severity: 'high', category: 'hygiene', summary: 'x',
+  evaluate: () => [{ op: { statementIndex: 0, line: 1, kind: 'other', raw: 'x', inTransaction: false, details: {} }, message: 'bad', severity: 'urgent' }],
+};
+`,
+    );
+    const severity = await run(['check', dangerFile, '--plugin', badSeverity]);
+    expect(severity.code).toBe(2);
+    expect(severity.err).toContain('BADSEV');
+    expect(severity.err).toContain('urgent');
+
+    const noOp = join(dir, 'plugin-no-op.mjs');
+    await writeFile(
+      noOp,
+      `export default {
+  id: 'NOOP', slug: 'no-op', title: 'No op', severity: 'high', category: 'hygiene', summary: 'x',
+  evaluate: () => [{ message: 'missing op' }],
+};
+`,
+    );
+    const missing = await run(['check', dangerFile, '--plugin', noOp]);
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain('NOOP');
+    expect(missing.err).toContain('op');
+  });
+
+  it('matches --changed-from files for absolute and relative inputs', async () => {
+    const absoluteDir = migrations;
+    const relativeDir = relative(process.cwd(), absoluteDir);
+    const absoluteChanged = [join(migrations, '001_ok.sql'), join(migrations, '002_bad.sql')];
+
+    const absoluteInput = await run(['check', absoluteDir, '--changed-from', 'origin/main', '--format', 'json'], {
+      listChangedSql: async () => absoluteChanged,
+    });
+    expect((JSON.parse(absoluteInput.out) as { files: unknown[] }).files).toHaveLength(2);
+
+    const relativeInput = await run(['check', relativeDir, '--changed-from', 'origin/main', '--format', 'json'], {
+      listChangedSql: async () => absoluteChanged.map((file) => relative(process.cwd(), file)),
+    });
+    expect((JSON.parse(relativeInput.out) as { files: unknown[] }).files).toHaveLength(2);
+
+    const crossInput = await run(['check', relativeDir, '--changed-from', 'origin/main', '--format', 'json'], {
+      listChangedSql: async () => absoluteChanged,
+    });
+    expect((JSON.parse(crossInput.out) as { files: unknown[] }).files).toHaveLength(2);
+  });
+
+  it('warns on stderr when --changed-from matches no files', async () => {
+    const res = await run(['check', 'nothing/**/*.sql', '--changed-from', 'origin/main'], {
+      listChangedSql: async () => ['db/migrate/001.sql'],
+    });
+    expect(res.code).toBe(0);
+    expect(res.err).toContain('No changed migration files');
+    expect(res.out).toContain('No changed migration files');
+  });
+
+  it('applies exclude and overrides to absolute inputs', async () => {
+    const root = await mkdtemp(join(process.cwd(), 'locklint-absolute-'));
+    try {
+      await mkdir(join(root, 'mono'), { recursive: true });
+      await writeFile(join(root, 'mono', 'a.sql'), 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
+      await writeFile(join(root, 'mono', 'b.sql'), 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
+      const configPath = join(root, 'config.json');
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          exclude: [`${basename(root)}/mono/a.sql`],
+          overrides: [{ files: [`${basename(root)}/mono/b.sql`], failOn: 'never' }],
+        }),
+      );
+      const res = await run(['check', join(root, 'mono', 'a.sql'), '--config', configPath]);
+      expect(res.code).toBe(0);
+      expect(res.err).toContain('No .sql migration files found');
+
+      const override = await run(['check', join(root, 'mono', 'b.sql'), '--config', configPath, '--format', 'json']);
+      expect(override.code).toBe(0);
+      const report = JSON.parse(override.out) as { summary: { passesPolicy: boolean } };
+      expect(report.summary.passesPolicy).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('emits repo-relative POSIX SARIF URIs and a synthetic name for stdin', async () => {
+    const root = await mkdtemp(join(process.cwd(), 'locklint-sarif-'));
+    try {
+      const file = join(root, 'm.sql');
+      await writeFile(file, 'ALTER TABLE users ADD COLUMN plan text NOT NULL;\n');
+      const res = await run(['check', file, '--format', 'sarif']);
+      const sarif = JSON.parse(res.out) as {
+        runs: Array<{ results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }>;
+      };
+      const uri = sarif.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri;
+      expect(uri).toBe(`${basename(root)}/m.sql`);
+      expect(uri).not.toContain('\\');
+      expect(uri).not.toMatch(/^[A-Za-z]:/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+
+    const stdin = await run(['check', '-', '--format', 'sarif'], {
+      readStdin: () => Promise.resolve('ALTER TABLE users ADD COLUMN plan text NOT NULL;'),
+    });
+    const stdinSarif = JSON.parse(stdin.out) as {
+      runs: Array<{ results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }>;
+    };
+    expect(stdinSarif.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe('stdin.sql');
+  });
+
+  it('rejects UTF-16 input instead of silently passing', async () => {
+    const file = join(dir, 'utf16.sql');
+    await writeFile(file, Buffer.from('\uFEFFALTER TABLE users ADD COLUMN plan text NOT NULL;\r\n', 'utf16le'));
+    const res = await run(['check', file]);
+    expect(res.code).toBe(2);
+    expect(res.err).toMatch(/UTF-16|UTF-8/);
+  });
+
+  it('confines symlink traversal to the input root, stays loop-safe, and accepts .SQL case-insensitively on win32/darwin', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'locklint-scan-'));
+    const outside = await mkdtemp(join(tmpdir(), 'locklint-outside-'));
+    try {
+      await mkdir(join(root, 'sub'), { recursive: true });
+      await mkdir(join(root, 'inside'), { recursive: true });
+      await writeFile(join(root, 'a.sql'), 'ALTER TABLE users ADD COLUMN bio text;\n');
+      await writeFile(join(root, 'sub', 'b.SQL'), 'ALTER TABLE users ADD COLUMN bio text;\n');
+      await writeFile(join(root, 'inside', 'inside.sql'), 'ALTER TABLE users ADD COLUMN bio text;\n');
+      await writeFile(join(outside, 'secret.sql'), 'ALTER TABLE secrets ADD COLUMN token text;\n');
+
+      let linked = true;
+      try {
+        const type = process.platform === 'win32' ? 'junction' : 'dir';
+        await symlink(root, join(root, 'loop'), type);
+        await symlink(root, join(root, 'inside-alias'), type);
+        await symlink(outside, join(root, 'external'), type);
+      } catch {
+        linked = false;
+      }
+
+      const res = await run(['check', root, '--format', 'json']);
+      const payload = JSON.parse(res.out) as { files: Array<{ file: string }> };
+      const names = payload.files.map((entry) => entry.file);
+      // The loop must terminate and the same file must not be listed twice.
+      expect(names.length).toBeLessThan(10);
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        expect(names.some((name) => name.endsWith('b.SQL'))).toBe(true);
+      }
+      if (linked) {
+        // Symlinks inside the root are followed; junctions escaping it are not scanned.
+        expect(names.some((name) => name.endsWith('inside.sql'))).toBe(true);
+        expect(names.some((name) => name.endsWith('secret.sql'))).toBe(false);
+        expect(res.out).not.toContain('secrets');
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('treats empty and fully excluded scans as a clean pass', async () => {
+    const emptyDir = join(dir, 'empty-dir');
+    await mkdir(emptyDir, { recursive: true });
+    const empty = await run(['check', emptyDir]);
+    expect(empty.code).toBe(0);
+    expect(empty.err).toContain('No .sql migration files found');
+
+    const excludeAll = join(dir, 'exclude-all.json');
+    await writeFile(excludeAll, JSON.stringify({ exclude: ['**/*.sql'] }));
+    const excluded = await run(['check', migrations, '--config', excludeAll]);
+    expect(excluded.code).toBe(0);
+  });
+
+  it('rejects files and stdin above the engine SQL byte limit', async () => {
+    const file = join(dir, 'oversized.sql');
+    const oversized = `-- ${'x'.repeat(MAX_SQL_BYTES)}\nALTER TABLE users ADD COLUMN bio text;\n`;
+    await writeFile(file, oversized);
+
+    const fromFile = await run(['check', file]);
+    expect(fromFile.code).toBe(2);
+    expect(fromFile.err).toContain('oversized.sql');
+    expect(fromFile.err).toContain(String(MAX_SQL_BYTES));
+
+    const fromStdin = await run(['check', '-'], { readStdin: () => Promise.resolve(oversized) });
+    expect(fromStdin.code).toBe(2);
+    expect(fromStdin.err).toContain('stdin');
+    expect(fromStdin.err).toContain(String(MAX_SQL_BYTES));
+
+    // A normal migration is unaffected.
+    expect((await run(['check', join(dir, 'safe.sql')])).code).toBe(0);
   });
 });

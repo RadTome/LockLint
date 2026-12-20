@@ -1,5 +1,8 @@
 // Jenkins declarative pipeline
 // Docs: https://github.com/RadToMe/LockLint
+// Channel status: npm/npx is pending the first npm release. Until then use Docker
+// or a source checkout (see the repository README). The command below is for after
+// the first release.
 pipeline {
   agent any
   stages {

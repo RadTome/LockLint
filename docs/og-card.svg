@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">LockLint</title>
+  <desc id="desc">LockLint social card: catch the Postgres migration that will lock production before it merges.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#12161c" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="0.85" cy="0.1" r="0.7">
+      <stop offset="0" stop-color="#c8f56a" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#c8f56a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#07080a" stop-opacity="0"/>
+      <stop offset="1" stop-color="#07080a" stop-opacity="1"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="630" fill="#07080a"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <rect y="0" width="1200" height="4" fill="#c8f56a"/>
+
+  <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">
+    <text x="80" y="106" fill="#c8f56a" font-size="20" letter-spacing="4">POSTGRES MIGRATION LINTER</text>
+
+    <g transform="translate(80 150)">
+      <path d="M 14 34 v -10 a 14 14 0 0 1 28 0 v 10" fill="none" stroke="#c8f56a" stroke-width="7" stroke-linecap="round"/>
+      <rect x="0" y="32" width="56" height="42" rx="9" fill="#c8f56a"/>
+      <circle cx="28" cy="50" r="5" fill="#101503"/>
+      <rect x="25.5" y="52" width="5" height="11" rx="2.5" fill="#101503"/>
+    </g>
+    <text x="168" y="212" fill="#e9edf2" font-size="96" font-weight="700" letter-spacing="-2">LockLint</text>
+
+    <text x="82" y="300" fill="#98a3b2" font-size="30">Catch the Postgres migration that will lock</text>
+    <text x="82" y="342" fill="#98a3b2" font-size="30">production before it merges.</text>
+
+    <g>
+      <rect x="80" y="408" width="1040" height="142" rx="14" fill="#0d1014" stroke="#222933" stroke-width="1.5"/>
+      <text x="112" y="450" fill="#7a8492" font-size="20">$ locklint check db/migrate/042_add_plan.sql</text>
+      <text x="112" y="496" fill="#e9edf2" font-size="24">ALTER TABLE users ADD COLUMN plan text NOT NULL;</text>
+      <rect x="852" y="468" width="236" height="40" rx="8" fill="#ff7a7a" fill-opacity="0.10" stroke="#ff7a7a" stroke-opacity="0.55"/>
+      <text x="970" y="494" fill="#ff7a7a" font-size="17" text-anchor="middle" letter-spacing="1">ACCESS EXCLUSIVE</text>
+      <text x="112" y="526" fill="#98a3b2" font-size="18">MS001  critical  ·  full-table check under ACCESS EXCLUSIVE</text>
+    </g>
+
+    <text x="1120" y="592" fill="#7a8492" font-size="20" text-anchor="end">radtome.github.io/LockLint</text>
+    <text x="80" y="592" fill="#333d4a" font-size="20">v0.1.0  ·  MIT</text>
+  </g>
+</svg>

@@ -1,4 +1,7 @@
 src/**
+out/**/*.map
 tsconfig.json
-node_modules/**
 package-lock.json
+icon.svg
+*.vsix
+.vscode-test/**

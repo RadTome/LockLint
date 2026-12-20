@@ -1,6 +1,16 @@
 # locklint
 
-Catch dangerous Postgres migrations before they lock production. A CI-friendly CLI for [`@locklint/engine`](https://www.npmjs.com/package/@locklint/engine).
+Catch dangerous Postgres migrations before they lock production. A CI-friendly CLI for the LockLint engine.
+
+**Status:** not yet published to npm. Until the first release, build it from the repository:
+
+```bash
+npm install
+npm run build:engine && npm run build:cli
+node packages/cli/dist/cli.js check db/migrate/042_add_plan.sql
+```
+
+After the first npm release:
 
 ```bash
 npx locklint check db/migrate/042_add_plan.sql

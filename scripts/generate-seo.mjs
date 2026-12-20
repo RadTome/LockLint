@@ -3,8 +3,9 @@
  *
  * Emits fully rendered HTML (no JS required) for every rule in the engine
  * catalog plus hand-written search-intent pages, along with sitemap.xml,
- * robots.txt and llms.txt. Run after the engine is built.
+ * robots.txt, llms.txt, llms-full.txt and rules.json. Run after the engine is built.
  */
+import { execFileSync } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,28 @@ const GUIDES = join(PUBLIC, 'guides');
 const SITE = (process.env.SITE_URL ?? 'https://radtome.github.io/LockLint').replace(/\/$/, '');
 // Set BASE_PATH (e.g. "/locklint") when the site is deployed under a subpath.
 const BASE = (process.env.BASE_PATH ?? '').replace(/\/$/, '');
-const TODAY = '2026-12-14';
+
+/**
+ * Content date for the sitemap and JSON-LD: the checked-out commit date, so
+ * generated files only change when the content does. SOURCE_DATE_EPOCH wins
+ * when a reproducible build sets it; without git metadata (tarball export) the
+ * fallback is fixed rather than "now" so repeated runs are identical.
+ */
+function sourceDate() {
+  const epoch = Number(process.env.SOURCE_DATE_EPOCH);
+  if (process.env.SOURCE_DATE_EPOCH && Number.isFinite(epoch)) {
+    return new Date(epoch * 1000).toISOString().slice(0, 10);
+  }
+  try {
+    const date = execFileSync('git', ['log', '-1', '--format=%cs'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  } catch {
+    // No git available: use the deterministic fallback below.
+  }
+  return '1970-01-01';
+}
+
+const TODAY = sourceDate();
 const RULE_BY_ID = new Map(RULES.map((rule) => [rule.id, rule]));
 
 const esc = (value = '') =>
@@ -38,9 +60,11 @@ const jsonLd = (data) => `<script type="application/ld+json">${JSON.stringify(da
 const code = (sql, label) => `<div class="code"><div class="code-head">${esc(label)}</div><pre><code>${esc(sql)}</code></pre></div>`;
 
 const CSS = `
-:root{--bg:#07080a;--surface:#0d1014;--surface2:#12161c;--line:#222933;--fg:#e9edf2;--muted:#98a3b2;--faint:#66707e;--accent:#c8f56a;--critical:#ff7a7a;--high:#ffb066;--medium:#ffd85e;--low:#7cc7ff;--info:#9aa5b4;--ok:#78e0a6}
+:root{--bg:#07080a;--surface:#0d1014;--surface2:#12161c;--line:#222933;--fg:#e9edf2;--muted:#98a3b2;--faint:#7a8492;--accent:#c8f56a;--critical:#ff7a7a;--high:#ffb066;--medium:#ffd85e;--low:#7cc7ff;--info:#9aa5b4;--ok:#78e0a6}
 *{box-sizing:border-box}html{color-scheme:dark}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background-image:radial-gradient(60rem 32rem at 85% -10%,rgba(200,245,106,.055),transparent 60%)}
 a{color:inherit;text-decoration:none}a:hover{color:var(--accent)}
+.skip-link{position:absolute;left:.5rem;top:.5rem;z-index:50;transform:translateY(-6rem);border-radius:.5rem;background:var(--accent);color:#101503;padding:.5rem 1rem;font-size:13px;font-weight:700;transition:transform .15s}
+.skip-link:focus{transform:translateY(0)}
 .wrap{max-width:900px;margin:0 auto;padding:0 22px}
 header.site{border-bottom:1px solid var(--line);background:rgba(7,8,10,.85);backdrop-filter:blur(8px);position:sticky;top:0;z-index:10}
 header.site .wrap{display:flex;align-items:center;justify-content:space-between;height:60px;gap:16px}
@@ -75,7 +99,7 @@ ul,ol{padding-left:22px;color:var(--muted)}li{margin:5px 0}
 .button{display:inline-flex;align-items:center;gap:8px;background:var(--accent);color:#101503;font-weight:700;font-size:13px;border-radius:10px;padding:10px 15px;white-space:nowrap}.button:hover{background:#a8d94a;color:#101503}
 footer.site{border-top:1px solid var(--line);padding:22px 0;font-size:11px;color:var(--faint)}footer.site .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}footer.site p{margin:0;color:var(--faint)}footer.site a{color:var(--muted)}
 .index-group{margin-top:26px}.index-group h2{font-size:16px;border-bottom:1px solid var(--line);padding-bottom:8px}
-@media(max-width:640px){header nav{display:none}.cta{flex-direction:column;align-items:flex-start}h1{font-size:30px}}
+@media(max-width:640px){header.site .wrap{height:auto;flex-wrap:wrap;padding:10px 0;gap:8px}header nav{width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}header nav::-webkit-scrollbar{display:none}header nav a{white-space:nowrap}.cta{flex-direction:column;align-items:flex-start}h1{font-size:30px}}
 `.trim();
 
 function page({ path, title, description, tags = [], body, faqs = [] }) {
@@ -136,9 +160,15 @@ function page({ path, title, description, tags = [], body, faqs = [] }) {
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${canonical}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="${SITE}/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="LockLint social card: catch the Postgres migration that will lock production before it merges.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${SITE}/og.png">
+<meta name="twitter:image:alt" content="LockLint social card: catch the Postgres migration that will lock production before it merges.">
 <meta name="theme-color" content="#07080a">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>${CSS}</style>
@@ -147,12 +177,13 @@ ${jsonLd(breadcrumb)}
 ${faqLd ? jsonLd(faqLd) : ''}
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site"><div class="wrap"><a class="brand" href="/">
 <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4.5 25.5 8v7.2c0 5.7-3.9 10.1-9.5 11.8-5.6-1.7-9.5-6.1-9.5-11.8V8L16 4.5Z" fill="none" stroke="#c8f56a" stroke-width="1.7" stroke-linejoin="round"/><ellipse cx="16" cy="11.5" rx="4.6" ry="1.8" fill="none" stroke="#c8f56a" stroke-width="1.5"/><path d="M11.4 11.5v5.2c0 1 2.1 1.8 4.6 1.8s4.6-.8 4.6-1.8v-5.2" fill="none" stroke="#c8f56a" stroke-width="1.5"/></svg>
 Lock<b>Lint</b></a>
 <nav><a href="/analyzer">Analyzer</a><a href="/rules">Rules</a><a href="/docs">Docs</a></nav>
 </div></header>
-<main class="wrap">
+<main class="wrap" id="main-content" tabindex="-1">
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> / <a href="/guides/">Guides</a> / <span>${esc(tags[0] ?? title)}</span></nav>
 ${body}
 <div class="cta"><div><h2>Check your migration in 10 seconds.</h2><p>Free, private, browser-based. No account. ${RULES.length} lock-aware rules.</p></div><a class="button" href="/analyzer">Open the analyzer →</a></div>
@@ -202,7 +233,7 @@ function rulePage(rule) {
     <h2>The dangerous SQL</h2>${code(rule.badExample, 'migration.sql · before')}
     <h2>The safe pattern</h2><p>Multi-step migrations are usually safer than one clever statement. Always test the exact sequence on a production-sized copy.</p>${code(rule.goodExample, 'migration.sql · after')}
     <h2>How LockLint reports it</h2>
-    <p>${rule.id} appears in the report with the affected table, the lock mode, a severity and a generated rewrite when one is available. The same rule powers the browser analyzer and the CLI (pretty, JSON, Markdown, SARIF and GitHub annotations).</p>
+    <p>${rule.id} appears in the report with the affected table, the lock mode, a severity and a generated rewrite when one is available. The same rule powers the browser analyzer and the CLI (pretty, GitHub annotations, JSON, Markdown, SARIF, JUnit and HTML).</p>
     ${relatedRules(related)}
     ${
       relatedGuides.length
@@ -267,7 +298,7 @@ function indexPath(entries) {
     )
     .join('');
   const body = `
-    <div class="tags"><span class="tag">${RULES.length + entries.length} guides</span><span class="tag">Postgres 12–18</span></div>
+    <div class="tags"><span class="tag">${RULES.length + entries.length} guides</span><span class="tag">Postgres 9–18</span></div>
     <h1>Postgres migration safety guides</h1>
     <p class="lede">Every rule in LockLint, plus practical guides for the ORMs, tools and failure modes that show up in real production migrations.</p>
     <div class="index-group"><h2>Rule reference</h2><ul class="cards">${ruleLinks}</ul></div>
@@ -308,12 +339,119 @@ function llms(entries) {
 - [Migration analyzer](${SITE}/analyzer): paste SQL, get lock modes, severity, score and safe rewrites.
 - [Rule catalog](${SITE}/rules): ${RULES.length} documented rules (${RULES[0]?.id ?? 'MS001'}–${RULES.at(-1)?.id ?? 'MS034'}).
 - [Documentation](${SITE}/docs): CLI, GitHub Action, engine library and policy config.
+- [Guide library](${SITE}/guides/): every rule plus practical ORM and zero-downtime playbooks.
 - [Source code](https://github.com/RadToMe/LockLint): MIT licensed, free to self-host.
+
+## Machine-readable
+- [llms-full.txt](${SITE}/llms-full.txt): the full Markdown documentation, every rule and guide with SQL.
+- [rules.json](${SITE}/rules.json): structured rule catalog with ids, summaries, lock behavior and guide URLs.
 
 ## Guides
 ${RULES.map((rule) => `- [${rule.id}: ${rule.title}](${SITE}/guides/${rule.slug}/): ${rule.summary}`).join('\n')}
 ${entries.map((entry) => `- [${entry.title}](${SITE}/guides/${entry.slug}/): ${entry.description}`).join('\n')}
 `;
+}
+
+function ruleMarkdown(rule) {
+  return `## ${rule.id}: ${rule.title}
+
+- Severity: ${rule.severity}
+- Category: ${rule.category}
+- Lock: ${rule.lock}
+- Guide: ${SITE}/guides/${rule.slug}/
+
+${rule.summary}
+
+### Why it is dangerous
+
+${rule.why}
+
+### Dangerous SQL
+
+\`\`\`sql
+${rule.badExample}
+\`\`\`
+
+### Safe pattern
+
+\`\`\`sql
+${rule.goodExample}
+\`\`\`
+`;
+}
+
+function guideMarkdown(entry) {
+  return `## ${entry.title}
+
+- Guide: ${SITE}/guides/${entry.slug}/
+- Related rules: ${entry.ruleIds.join(', ')}
+
+${entry.description}
+
+${entry.intro}
+
+### What happens in Postgres
+
+${entry.whatHappens}
+
+### Risky SQL
+
+\`\`\`sql
+${entry.badSql}
+\`\`\`
+
+### Safer SQL
+
+\`\`\`sql
+${entry.goodSql}
+\`\`\`
+
+### Checklist
+
+${entry.checklist.map((item) => `- ${item}`).join('\n')}
+
+### FAQ
+
+${entry.faqs.map((faq) => `**${faq.q}**\n\n${faq.a}`).join('\n\n')}
+`;
+}
+
+function llmsFull(entries) {
+  return `# LockLint - full documentation
+
+> Lock-aware static analysis for Postgres migrations. Free, open-source (MIT) browser analyzer, CLI, GitHub Action and engine. It never executes SQL or connects to a database.
+
+Generated ${TODAY} from the rule catalog and the guide library. Site: ${SITE}
+
+## Rule reference
+
+${RULES.map(ruleMarkdown).join('\n')}
+
+## Practical guides
+
+${entries.map(guideMarkdown).join('\n')}
+`;
+}
+
+function rulesJson() {
+  return `${JSON.stringify(
+    {
+      generated: TODAY,
+      site: SITE,
+      count: RULES.length,
+      rules: RULES.map((rule) => ({
+        id: rule.id,
+        title: rule.title,
+        summary: rule.summary,
+        severity: rule.severity,
+        category: rule.category,
+        lock: rule.lock,
+        guide: `${SITE}/guides/${rule.slug}/`,
+      })),
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 async function main() {
@@ -353,13 +491,26 @@ async function main() {
   }
   await writeFile(join(GUIDES, 'index.html'), indexPath(EXTRA_PAGES), 'utf8');
 
-  const corePaths = ['/', '/analyzer', '/rules', '/docs', '/guides/', ...RULES.map((rule) => `/rules/${rule.slug}`)];
+  const corePaths = [
+    '/',
+    '/analyzer',
+    '/rules',
+    '/docs',
+    '/guides/',
+    '/privacy',
+    '/terms',
+    ...RULES.map((rule) => `/rules/${rule.slug}`),
+  ];
   const guidePaths = allSlugs.map((slug) => `/guides/${slug}/`);
   await writeFile(join(PUBLIC, 'sitemap.xml'), sitemap([...corePaths, ...guidePaths]), 'utf8');
   await writeFile(join(PUBLIC, 'robots.txt'), ROBOTS, 'utf8');
   await writeFile(join(PUBLIC, 'llms.txt'), llms(EXTRA_PAGES), 'utf8');
+  await writeFile(join(PUBLIC, 'llms-full.txt'), llmsFull(EXTRA_PAGES), 'utf8');
+  await writeFile(join(PUBLIC, 'rules.json'), rulesJson(), 'utf8');
 
-  console.log(`Generated ${count} static guides (${RULES.length} rules + ${EXTRA_PAGES.length} practical), sitemap with ${corePaths.length + guidePaths.length} URLs, robots.txt and llms.txt.`);
+  console.log(
+    `Generated ${count} static guides (${RULES.length} rules + ${EXTRA_PAGES.length} practical), sitemap with ${corePaths.length + guidePaths.length} URLs, robots.txt, llms.txt, llms-full.txt and rules.json (dated ${TODAY}).`,
+  );
 }
 
 await main();

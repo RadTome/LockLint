@@ -5,6 +5,8 @@ import { Faq } from '../components/Faq';
 import { ArrowRight, Check, FileCode, Gauge, GitBranch, Github, Lock, ShieldCheck, Spark, Terminal } from '../components/Icons';
 import { LiveDemo } from '../components/LiveDemo';
 import { RuleCard } from '../components/RuleCard';
+import { siteUrl, softwareApplication, webSite } from '../lib/structuredData';
+import { useJsonLd } from '../lib/useJsonLd';
 import { useMeta } from '../lib/useMeta';
 import { REPO_URL } from '../lib/site';
 
@@ -33,7 +35,7 @@ const FEATURES: Feature[] = [
   {
     icon: GitBranch,
     title: 'CI-ready output',
-    body: 'JSON, Markdown for PR comments, SARIF for GitHub code scanning, JUnit XML and HTML reports. CLI exit codes: 0 pass, 1 policy failure, 2 usage error.',
+    body: 'Pretty, GitHub annotations, JSON, Markdown for PR comments, SARIF for code scanning, JUnit XML and HTML: 7 formats from one engine. CLI exit codes: 0 pass, 1 policy failure, 2 usage error.',
   },
   {
     icon: ShieldCheck,
@@ -58,7 +60,7 @@ const FAQS = [
   },
   {
     q: 'Which Postgres versions are supported?',
-    a: 'Rules target Postgres 12–18, with version-specific notes (for example, the fast-default behavior introduced in 11, or REINDEX CONCURRENTLY in 12). You can set the version in the analyzer and the CLI.',
+    a: 'Rules target Postgres 9–18, with version-specific notes (for example, the fast-default behavior introduced in 11, or REINDEX CONCURRENTLY in 12). The analyzer offers 12–18, the currently supported releases; the CLI accepts any version with --pg or the config.',
   },
   {
     q: 'How accurate are the lock estimates?',
@@ -103,6 +105,7 @@ export function LandingPage() {
     'LockLint — Catch dangerous Postgres migrations before they lock production',
     'Free, open-source, private Postgres migration analyzer. Detect ACCESS EXCLUSIVE locks, table rewrites, and unsafe DDL, get safe rewrites, and gate CI with the CLI or GitHub Action.',
   );
+  useJsonLd([softwareApplication(siteUrl()), webSite(siteUrl())]);
 
   return (
     <>
@@ -150,8 +153,8 @@ export function LandingPage() {
           {[
             [String(RULES.length), 'lock-aware rules'],
             ['0', 'database connections'],
-            ['5', 'machine output formats'],
-            ['12–18', 'Postgres versions'],
+            ['7', 'output formats'],
+            ['9–18', 'Postgres versions'],
           ].map(([value, label]) => (
             <div key={label}>
               <p className="text-2xl font-bold tracking-tight text-fg">{value}</p>
@@ -282,9 +285,9 @@ export function LandingPage() {
           </p>
           <div className="mx-auto mt-8 grid max-w-2xl gap-3 text-left sm:grid-cols-3">
             {[
-              ['npx locklint', 'Run the CLI without installing.'],
-              ['Engine as a library', 'Import @locklint/engine into your own tooling.'],
-              ['Fork & self-host', 'Deploy the static playground anywhere.'],
+              ['Browser playground', 'No install: the whole engine runs in your tab.'],
+              ['GitHub Action', 'Pin a full commit SHA in any workflow.'],
+              ['Docker or source', 'Build the image, or npm install and npm run build.'],
             ].map(([title, body]) => (
               <div key={title} className="card p-4">
                 <p className="font-mono text-xs font-bold text-accent">{title}</p>
@@ -293,8 +296,11 @@ export function LandingPage() {
             ))}
           </div>
           <pre className="mx-auto mt-6 max-w-md overflow-x-auto rounded-xl border border-line bg-canvas px-4 py-3 text-left font-mono text-xs text-fg/90">
-            <span className="text-faint">$ </span>npx locklint check db/migrate
+            <span className="text-faint">$ </span>node packages/cli/dist/cli.js check db/migrate
           </pre>
+          <p className="mx-auto mt-2 max-w-md text-left text-[11px] text-faint">
+            From a source checkout. The npm package is pending the first release.
+          </p>
         </div>
       </section>
 

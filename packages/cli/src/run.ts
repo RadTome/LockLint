@@ -1,16 +1,35 @@
 import { execFileSync } from 'node:child_process';
-import { readFile as fsReadFile, readdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
+import {
+  readFile as fsReadFile,
+  readdir,
+  realpath,
+  stat as fsStat,
+  writeFile as fsWriteFile,
+} from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   analyzeSql,
   ENGINE_VERSION,
+  exceedsSqlLimit,
+  firstCodeOffset,
   formatMarkdown,
   formatSarifBatch,
+  MAX_SQL_BYTES,
   parseSql,
   RULES,
+  sqlByteLength,
 } from '@locklint/engine';
-import type { AnalysisReport, PolicyConfig, PolicyRuleAction, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
+import type {
+  AnalysisReport,
+  PluginFinding,
+  PolicyConfig,
+  PolicyRuleAction,
+  RulePlugin,
+  Severity,
+  SqlStatement,
+  TableSizeHint,
+} from '@locklint/engine';
 import { parseBaseline, serializeBaseline, suppressionsFor, withFileEntries } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
 import { globBaseDir, hasGlobChars, matchPattern } from './glob.js';
@@ -27,6 +46,69 @@ export interface CliIO {
 }
 
 export const CLI_VERSION = '0.1.0';
+
+/** Locale-independent ordering: compare strings by Unicode code point. */
+export function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** True when the path has a `.sql` extension, case-insensitively on case-insensitive platforms. */
+export function isSqlFile(file: string): boolean {
+  const dot = file.lastIndexOf('.');
+  if (dot === -1) return false;
+  const ext = file.slice(dot);
+  return process.platform === 'win32' || process.platform === 'darwin' ? ext.toLowerCase() === '.sql' : ext === '.sql';
+}
+
+/**
+ * Stable path used in reports (SARIF, annotations). Repo-relative POSIX when the
+ * file is inside the working directory, a synthetic name for stdin, and the
+ * normalized original path otherwise.
+ */
+export function displayPath(file: string, cwd = process.cwd()): string {
+  if (file === '-') return 'stdin.sql';
+  const normalized = file.replace(/\\/g, '/').replace(/^\.\//, '');
+  const absolute = isAbsolute(file) ? file : resolve(cwd, file);
+  const rel = relative(cwd, absolute).replace(/\\/g, '/');
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel;
+  return normalized;
+}
+
+/**
+ * Every form of a path that a config glob might be written against: as given,
+ * cwd-relative, and absolute (forward slashes).
+ */
+export function pathMatchVariants(file: string, cwd = process.cwd()): string[] {
+  const variants = new Set<string>([file.replace(/\\/g, '/').replace(/^\.\//, '')]);
+  const absolute = isAbsolute(file) ? file : resolve(cwd, file);
+  variants.add(absolute.replace(/\\/g, '/'));
+  variants.add(relative(cwd, absolute).replace(/\\/g, '/'));
+  return [...variants].filter(Boolean);
+}
+
+/** Match `file` against a glob in any of its stable forms (relative or absolute). */
+export function matchesPathPattern(file: string, pattern: string, cwd = process.cwd()): boolean {
+  return pathMatchVariants(file, cwd).some((variant) => matchPattern(variant, pattern));
+}
+
+/**
+ * Reject text that was not UTF-8: UTF-16 (PowerShell `>` redirection, Notepad
+ * "Unicode") decodes to NUL bytes, which the parser silently skips.
+ */
+export function detectUnsupportedEncoding(text: string): string | null {
+  if (text.includes('\u0000')) return 'the file contains NUL bytes, which means it is probably UTF-16';
+  if (text.startsWith('\uFFFD\uFFFD')) return 'the file starts with a UTF-16 byte order mark';
+  return null;
+}
+
+/**
+ * Enforce the engine's SQL size limit at an input boundary.
+ * Returns a human-readable error naming the input and the limit, or null.
+ */
+export function sqlSizeLimitError(label: string, sql: string): string | null {
+  if (!exceedsSqlLimit(sql)) return null;
+  return `${label}: SQL is ${sqlByteLength(sql)} bytes, which exceeds the ${MAX_SQL_BYTES}-byte (${Math.round(MAX_SQL_BYTES / 1024)} KiB) limit. Split the migration into smaller files or statements.`;
+}
 
 const HELP = `LockLint ${CLI_VERSION} - catch dangerous Postgres migrations before they lock production.
 
@@ -211,10 +293,15 @@ export async function loadConfig(
 }
 
 /** Effective policy for one file, after matching `overrides` in order. */
-export function policyForFile(base: PolicyConfig, overrides: PolicyOverride[] | undefined, file: string): PolicyConfig {
+export function policyForFile(
+  base: PolicyConfig,
+  overrides: PolicyOverride[] | undefined,
+  file: string,
+  cwd = process.cwd(),
+): PolicyConfig {
   let policy = base;
   for (const override of overrides ?? []) {
-    if (!override.files.some((pattern) => matchPattern(file, pattern))) continue;
+    if (!override.files.some((pattern) => matchesPathPattern(file, pattern, cwd))) continue;
     policy = mergePolicy(policy, override);
   }
   return policy;
@@ -252,6 +339,73 @@ export async function loadPlugins(paths: string[], baseDir?: string): Promise<Ru
   return plugins;
 }
 
+export interface GuardedPlugins {
+  plugins: RulePlugin[];
+  /** Validation failures collected while the engine consumed plugin findings. */
+  issues: string[];
+}
+
+/**
+ * Validate plugin output at the boundary so a broken plugin produces a clean
+ * usage error instead of a NaN score or a TypeError deep inside the engine.
+ * Invalid findings are dropped; the first issue is reported after analysis.
+ */
+export function guardPluginFindings(plugins: RulePlugin[]): GuardedPlugins {
+  const issues: string[] = [];
+  const guarded = plugins.map((plugin) => ({
+    ...plugin,
+    evaluate: (context: Parameters<RulePlugin['evaluate']>[0]): PluginFinding[] => {
+      let raw: unknown;
+      try {
+        raw = plugin.evaluate(context);
+      } catch (error) {
+        issues.push(`Plugin ${plugin.id} failed: ${(error as Error).message}`);
+        return [];
+      }
+      if (!Array.isArray(raw)) {
+        issues.push(`Plugin ${plugin.id} must return an array of findings.`);
+        return [];
+      }
+      const valid: PluginFinding[] = [];
+      for (const item of raw) {
+        const finding = item as Partial<PluginFinding> | null;
+        if (!finding || typeof finding !== 'object') {
+          issues.push(`Plugin ${plugin.id} returned a malformed finding.`);
+          continue;
+        }
+        const op = finding.op as Partial<PluginFinding['op']> | undefined;
+        if (
+          !op ||
+          typeof op !== 'object' ||
+          typeof op.statementIndex !== 'number' ||
+          typeof op.line !== 'number' ||
+          typeof op.kind !== 'string' ||
+          typeof op.raw !== 'string' ||
+          !op.details ||
+          typeof op.details !== 'object'
+        ) {
+          issues.push(`Plugin ${plugin.id} returned a finding without a valid "op".`);
+          continue;
+        }
+        if (typeof finding.message !== 'string' || finding.message.length === 0) {
+          issues.push(`Plugin ${plugin.id} returned a finding without a "message".`);
+          continue;
+        }
+        const severity = finding.severity ?? plugin.severity;
+        if (!SEVERITIES.includes(severity as Severity)) {
+          issues.push(
+            `Plugin ${plugin.id} returned unknown severity "${String(severity)}". Use one of: ${SEVERITIES.join(', ')}.`,
+          );
+          continue;
+        }
+        valid.push({ ...finding, severity } as PluginFinding);
+      }
+      return valid;
+    },
+  }));
+  return { plugins: guarded, issues };
+}
+
 export function mergePolicy(base: PolicyConfig, override: PolicyConfig): PolicyConfig {
   return {
     failOn: override.failOn ?? base.failOn,
@@ -274,23 +428,68 @@ function parseFlagValue(args: string[], index: number, name: string): { value: s
 
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
 
-async function listAllFiles(dir: string): Promise<string[]> {
+/** True when `target` is `root` itself or lives underneath it. */
+function isWithinRoot(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * Recursively list files, following symlinks while tracking real paths so
+ * symlink loops terminate. Traversal is confined to the input root: an entry
+ * whose real path escapes it (e.g. a junction to an outside directory) is
+ * skipped. Entries are ordered by code point, not locale.
+ */
+export async function listAllFiles(dir: string, visited = new Set<string>()): Promise<string[]> {
+  let root: string;
+  try {
+    root = await realpath(dir);
+  } catch {
+    root = resolve(dir);
+  }
+  return listFilesWithin(dir, root, visited);
+}
+
+async function listFilesWithin(dir: string, root: string, visited: Set<string>): Promise<string[]> {
+  let realDir: string;
+  try {
+    realDir = await realpath(dir);
+  } catch {
+    realDir = resolve(dir);
+  }
+  if (!isWithinRoot(root, realDir)) return [];
+  if (visited.has(realDir)) return [];
+  visited.add(realDir);
+
   const entries = await readdir(dir, { withFileTypes: true });
   const files: string[] = [];
-  for (const entry of [...entries].sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of [...entries].sort((a, b) => compareCodePoints(a.name, b.name))) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
+    let isDirectory = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (entry.isSymbolicLink()) {
+      try {
+        // Reject links that point outside the scan root before following them.
+        if (!isWithinRoot(root, await realpath(full))) continue;
+        const info = await fsStat(full);
+        isDirectory = info.isDirectory();
+        isFile = info.isFile();
+      } catch {
+        continue;
+      }
+    }
+    if (isDirectory) {
       if (SKIP_DIRS.has(entry.name)) continue;
-      files.push(...(await listAllFiles(full)));
-    } else if (entry.isFile()) {
+      files.push(...(await listFilesWithin(full, root, visited)));
+    } else if (isFile) {
       files.push(full);
     }
   }
   return files;
 }
 
-async function listSqlFiles(dir: string): Promise<string[]> {
-  return (await listAllFiles(dir)).filter((file) => file.endsWith('.sql'));
+export async function listSqlFiles(dir: string): Promise<string[]> {
+  return (await listAllFiles(dir)).filter(isSqlFile);
 }
 
 async function readStdinText(): Promise<string> {
@@ -370,12 +569,18 @@ export async function listChangedSql(ref: string, cwd?: string): Promise<string[
 }
 
 /** Filter changed file paths by optional directory, file, or glob inputs. */
-export function filterChangedByInputs(changed: string[], inputs: string[]): string[] {
+export function filterChangedByInputs(changed: string[], inputs: string[], cwd = process.cwd()): string[] {
   if (inputs.length === 0) return changed;
-  const normalizedInputs = inputs.map((input) => input.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, ''));
+
+  const normalize = (value: string): string => {
+    if (isAbsolute(value)) return relative(cwd, value).replace(/\\/g, '/').replace(/^\.\//, '');
+    return value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, '');
+  };
+
+  const normalizedInputs = inputs.map(normalize);
   if (normalizedInputs.some((prefix) => prefix === '' || prefix === '.')) return changed;
   return changed.filter((file) => {
-    const target = file.replace(/\\/g, '/').replace(/^\.\//, '');
+    const target = normalize(file);
     return normalizedInputs.some((prefix) =>
       hasGlobChars(prefix) ? matchPattern(target, prefix) : target === prefix || target.startsWith(`${prefix}/`),
     );
@@ -448,51 +653,58 @@ function github(report: AnalysisReport, file: string): string {
 }
 
 /**
- * Replace each statement that has a generated rewrite with the safe SQL,
- * leaving everything else (comments, formatting, safe statements) untouched.
+ * Character range of each parsed statement inside the original SQL, derived
+ * directly from the lexer offsets recorded by `parseSql`.
+ */
+export function statementSpans(_sql: string, statements: SqlStatement[]): Map<number, { start: number; end: number }> {
+  const spans = new Map<number, { start: number; end: number }>();
+  for (const statement of statements) {
+    spans.set(statement.index, { start: statement.startOffset, end: statement.endOffset });
+  }
+  return spans;
+}
+
+/**
+ * Replace each statement that has a generated rewrite with the safe SQL by
+ * splicing its exact character range. Every other byte (including comments,
+ * spacing and CRLF/LF line endings) is preserved, and two statements on one
+ * line never clobber each other.
  */
 export function applyRewrites(
   sql: string,
   report: AnalysisReport,
 ): { sql: string; applied: number; remaining: number } {
   const statements = parseSql(sql);
-  const lines = sql.split(/\r?\n/);
-  const rewrites = new Map<number, { line: number; endLine: number; text: string }>();
+  const spans = statementSpans(sql, statements);
+  const eol = sql.includes('\r\n') ? '\r\n' : '\n';
+  const replacements: Array<{ start: number; end: number; text: string }> = [];
+  const used = new Set<number>();
 
   for (const finding of report.findings) {
     if (!finding.rewrite) continue;
-    const statement = statements.find((item) => item.index === finding.statementIndex);
-    if (!statement || rewrites.has(statement.index)) continue;
-    // First finding wins: the report is sorted by line, then severity.
-    rewrites.set(statement.index, {
-      line: statement.startLine,
-      endLine: statement.endLine,
-      text: finding.rewrite,
-    });
+    if (used.has(finding.statementIndex)) continue;
+    const span = spans.get(finding.statementIndex);
+    if (!span) continue;
+    used.add(finding.statementIndex);
+    // Already applied (idempotence when the same report is replayed).
+    const rewriteText = eol === '\n' ? finding.rewrite : finding.rewrite.replace(/\r?\n/g, eol);
+    const rewriteCodeOffset = firstCodeOffset(rewriteText);
+    const alreadyApplied =
+      sql.slice(span.start, span.end).trim() === finding.rewrite.trim() ||
+      (span.start >= rewriteCodeOffset && sql.startsWith(rewriteText, span.start - rewriteCodeOffset));
+    if (alreadyApplied) continue;
+    replacements.push({ start: span.start, end: span.end, text: rewriteText });
   }
 
-  // Group rewrites by overlapping line spans so multiple statements sharing one line never clobber each other.
-  const ordered = [...rewrites.values()].sort((a, b) => a.line - b.line || a.endLine - b.endLine);
-  const merged: Array<{ line: number; endLine: number; texts: string[] }> = [];
-  for (const entry of ordered) {
-    const prev = merged[merged.length - 1];
-    if (prev && entry.line <= prev.endLine) {
-      prev.endLine = Math.max(prev.endLine, entry.endLine);
-      prev.texts.push(entry.text);
-    } else {
-      merged.push({ line: entry.line, endLine: entry.endLine, texts: [entry.text] });
-    }
-  }
-
-  for (const group of merged.reverse()) {
-    const replacement = group.texts.join('\n\n').split('\n');
-    lines.splice(group.line - 1, group.endLine - group.line + 1, ...replacement);
+  let output = sql;
+  for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
+    output = output.slice(0, replacement.start) + replacement.text + output.slice(replacement.end);
   }
 
   return {
-    sql: lines.join('\n'),
-    applied: rewrites.size,
-    remaining: Math.max(0, report.findings.length - rewrites.size),
+    sql: output,
+    applied: replacements.length,
+    remaining: Math.max(0, report.findings.length - replacements.length),
   };
 }
 
@@ -637,7 +849,10 @@ export function formatReports(results: FileReport[], format: Format, fix: boolea
   }
 
   if (format === 'sarif') {
-    return formatSarifBatch(results, ENGINE_VERSION);
+    // GitHub code scanning resolves artifact URIs against repo-relative paths;
+    // normalize absolute inputs and give stdin a stable synthetic name.
+    const entries = results.map(({ file, report }) => ({ file: displayPath(file), report }));
+    return formatSarifBatch(entries, ENGINE_VERSION);
   }
 
   if (format === 'github') {
@@ -1104,16 +1319,16 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
 
   const excluded = config.exclude ?? [];
   if (excluded.length > 0) {
-    files = files.filter((file) => !excluded.some((pattern) => matchPattern(file, pattern)));
+    files = files.filter((file) => !excluded.some((pattern) => matchesPathPattern(file, pattern)));
   }
 
   if (files.length === 0) {
-    if (changedFrom) {
-      io.out(quiet ? 'No changed migration files.' : formatEmpty(format, 'No changed migration files.'));
-      return 0;
-    }
-    io.err('No .sql migration files found.');
-    return 2;
+    // Contract: an empty result set is a clean pass (exit 0), never a tool
+    // error. Callers that want emptiness to fail opt in (action fail-on-empty).
+    const message = changedFrom ? 'No changed migration files.' : 'No .sql migration files found.';
+    io.err(message);
+    if (!quiet) io.out(formatEmpty(format, message));
+    return 0;
   }
 
   const baselinePath = writeBaselineFile ?? baselineFile ?? config.baseline;
@@ -1136,8 +1351,12 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   }
 
   let plugins: RulePlugin[];
+  let pluginIssues: string[];
   try {
     plugins = await loadPlugins([...(config.plugins ?? []), ...pluginPaths]);
+    const guarded = guardPluginFindings(plugins);
+    plugins = guarded.plugins;
+    pluginIssues = guarded.issues;
   } catch (error) {
     io.err((error as Error).message);
     return 2;
@@ -1153,16 +1372,34 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       io.err(`Could not read ${file === '-' ? 'stdin' : file}.`);
       return 2;
     }
+    const encodingIssue = detectUnsupportedEncoding(sql);
+    if (encodingIssue) {
+      io.err(`${file === '-' ? 'stdin' : file}: ${encodingIssue}. Re-save the migration as UTF-8.`);
+      return 2;
+    }
+    const sizeIssue = sqlSizeLimitError(file === '-' ? 'stdin' : file, sql);
+    if (sizeIssue) {
+      io.err(sizeIssue);
+      return 2;
+    }
     sources.set(file, sql);
-    results.push({
-      file,
-      report: analyzeSql(sql, {
+    let report: AnalysisReport;
+    try {
+      report = analyzeSql(sql, {
         policy: policyForFile(policy, config.overrides, file),
         includeInfo,
         suppress: writeBaselineFile || !baselinePath ? [] : suppressionsFor(baseline, file),
         plugins,
-      }),
-    });
+      });
+    } catch (error) {
+      io.err(`Could not analyze ${file === '-' ? 'stdin' : file}: ${(error as Error).message}`);
+      return 2;
+    }
+    if (pluginIssues.length > 0) {
+      io.err(pluginIssues[0]!);
+      return 2;
+    }
+    results.push({ file, report });
   }
 
   if (fixOut) {
@@ -1171,8 +1408,15 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       return 2;
     }
     const { file, report } = results[0]!;
-    const fixed = applyRewrites(sources.get(file) ?? '', report);
-    const header = `-- LockLint-safe migration generated from ${file}\n-- ${fixed.applied} rewrite${fixed.applied === 1 ? '' : 's'} applied · review before applying.\n\n`;
+    const sourceSql = sources.get(file) ?? '';
+    const fixed = applyRewrites(sourceSql, report);
+    const eol = sourceSql.includes('\r\n') ? '\r\n' : '\n';
+    const header = [
+      `-- LockLint-safe migration generated from ${file}`,
+      `-- ${fixed.applied} rewrite${fixed.applied === 1 ? '' : 's'} applied · review before applying.`,
+      '',
+      '',
+    ].join(eol);
     try {
       await write(fixOut, `${header}${fixed.sql}`);
     } catch {

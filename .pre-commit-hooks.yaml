@@ -1,3 +1,4 @@
+# Requires the locklint npm package, which is pending the first npm release.
 - id: locklint
   name: LockLint Postgres migration check
   description: Check Postgres migrations for lock-unsafe DDL before they merge.

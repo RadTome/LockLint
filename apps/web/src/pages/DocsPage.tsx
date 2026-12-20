@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CodeBlock } from '../components/CodeBlock';
 import { Terminal } from '../components/Icons';
+import { docsArticle, docsFaqPage, siteUrl } from '../lib/structuredData';
+import { useJsonLd } from '../lib/useJsonLd';
 import { useMeta } from '../lib/useMeta';
 
 const NAV = [
@@ -17,25 +19,32 @@ const NAV = [
   ['contributing', 'Contributing'],
 ] as const;
 
-const INSTALL = `# zero install
-npx locklint check db/migrate
+const ACTION_SHA = '872d4d0b6462148f70360033d7cf26fb4f947239';
 
-# or install the CLI
-npm install -g locklint
+const INSTALL = `# browser playground - works today
+# open /analyzer in this site
 
-# from source
+# docker - works today
+docker build -t locklint .
+docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate
+
+# from source - works today
 npm install
 npm run build:engine && npm run build:cli
 node packages/cli/dist/cli.js check migration.sql
 
-# docker
-docker build -t locklint .
-docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate`;
+# GitHub Action - works today
+# pin a full commit SHA until v1 is re-tagged (see below)
 
-const PRECOMMIT = `# .pre-commit-config.yaml
+# npm / npx - after the first npm release
+npx locklint check db/migrate
+npm install -g locklint`;
+
+const PRECOMMIT = `# .pre-commit-config.yaml - after the first npm release
+# (the hook installs the locklint package from npm)
 repos:
   - repo: https://github.com/RadToMe/LockLint
-    rev: v1
+    rev: v0.1.0   # use the latest vX.Y.Z release tag
     hooks:
       - id: locklint`;
 
@@ -56,7 +65,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: RadToMe/LockLint@v1
+      - uses: RadToMe/LockLint@${ACTION_SHA}
         with:
           path: "db/migrate/**/*.sql"
           changed-from: auto
@@ -69,20 +78,73 @@ jobs:
         with:
           sarif_file: locklint.sarif`;
 
-const GITLAB = `# .gitlab-ci.yml
+const GITLAB = `# GitLab CI
+# Docs: https://github.com/RadToMe/LockLint
 migration-safety:
-  image: node:24
+  image: node:22
   rules:
-    - changes: ["db/migrate/**/*.sql"]
+    - changes: ['db/migrate/**/*.sql']
   script:
-    - npx --yes locklint check db/migrate
-      --format junit --fail-on high > locklint.xml
+    - npx --yes locklint check db/migrate --format junit --fail-on high > locklint.xml
   artifacts:
     when: always
     reports:
       junit: locklint.xml`;
 
-const SHELL = `# any CI, any language
+const AZURE = `# Azure Pipelines
+# Docs: https://github.com/RadToMe/LockLint
+trigger:
+  paths:
+    include:
+      - db/migrate/*
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '22.x'
+  - script: npx --yes locklint check db/migrate --format junit --fail-on high > locklint.xml
+    displayName: LockLint migration safety
+    continueOnError: true
+  - task: PublishTestResults@2
+    condition: always()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: locklint.xml`;
+
+const BITBUCKET = `# Bitbucket Pipelines
+# Docs: https://github.com/RadToMe/LockLint
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Migration safety
+          image: node:22
+          script:
+            - npx --yes locklint check db/migrate --format pretty --fail-on high`;
+
+const JENKINS = `// Jenkins declarative pipeline
+// Docs: https://github.com/RadToMe/LockLint
+pipeline {
+  agent any
+  stages {
+    stage('Migration safety') {
+      when { changeset 'db/migrate/**' }
+      steps {
+        sh 'npx --yes locklint check db/migrate --format junit --fail-on high > locklint.xml'
+      }
+      post {
+        always {
+          junit 'locklint.xml'
+        }
+      }
+    }
+  }
+}`;
+
+const SHELL = `# any CI, any language - after the first npm release
 npm install -g locklint
 locklint check db/migrate --format sarif --fail-on high > locklint.sarif
 
@@ -209,7 +271,7 @@ const CONFIG_KEYS: string[][] = [
   ['plugins', 'Custom rule plugin module paths, e.g. ["./acme-plugin.mjs"]'],
 ];
 
-const FAQS: Array<[string, string]> = [
+export const FAQS: Array<[string, string]> = [
   [
     'Does my SQL leave my browser?',
     'No. The playground imports the engine and runs it locally. There is no backend, no account, and no SQL upload.',
@@ -228,7 +290,7 @@ const FAQS: Array<[string, string]> = [
   ],
   [
     'Which Postgres versions are supported?',
-    'Rules target Postgres 12–18, with version-specific notes. Set the version with --pg or in the config.',
+    'Rules target Postgres 9–18, with version-specific notes. The analyzer offers 12–18, the currently supported releases. Set any version with --pg or in the config.',
   ],
   [
     'Can I use it in a commercial project?',
@@ -279,6 +341,7 @@ export function DocsPage() {
     'Documentation — LockLint CLI, GitHub Action, engine and configuration',
     'Install LockLint, run the CLI, wire the GitHub Action with SARIF uploads, configure policy and baselines, suppress findings, and use the engine as a TypeScript library.',
   );
+  useJsonLd([docsArticle(siteUrl()), docsFaqPage(FAQS)]);
 
   return (
     <div className="container-page py-10 lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-10">
@@ -317,8 +380,8 @@ export function DocsPage() {
 
         <Section id="install" title="Install">
           <p className="prose-migra">
-            LockLint is a Node 20+ CLI. Use it without installing, or pick the integration that matches
-            your pipeline.
+            LockLint is a Node 20+ CLI. The playground, Docker, the GitHub Action and a source checkout
+            work today; the npm package is pending its first release.
           </p>
           <CodeBlock className="mt-4" language="bash" title="terminal" code={INSTALL} />
           <p className="prose-migra mt-6">Prefer a pre-commit hook?</p>
@@ -347,18 +410,25 @@ export function DocsPage() {
           </p>
           <CodeBlock className="mt-4" code={ACTION} language="yaml" title=".github/workflows/locklint.yml" />
           <p className="prose-migra mt-3">
-            Reference it as <code>uses: &lt;owner&gt;/&lt;repo&gt;@v1</code>. Fork PRs get a read-only
-            token, so keep the SARIF upload and comment steps in a <code>pull_request_target</code> workflow
-            if you need them there.
+            Pin a full commit SHA (<code>uses: RadToMe/LockLint@{ACTION_SHA}</code>) until the{' '}
+            <code>v1</code> tag is re-tagged. Releases use semver tags (<code>vX.Y.Z</code>, published by{' '}
+            <code>release.yml</code>); pin an exact tag once one exists. Fork PRs get a read-only token, so
+            keep the SARIF upload and comment steps in a <code>pull_request_target</code> workflow if you
+            need them there.
           </p>
           <Table head={['Input', 'Description']} rows={ACTION_INPUTS} />
         </Section>
 
         <Section id="other-ci" title="Other CI">
           <p className="prose-migra">
-            The CLI is the integration point for everything that is not GitHub.
+            The CLI is the integration point for everything that is not GitHub. Docker and a source
+            checkout work today; these npm/npx snippets become runnable as written after the first npm
+            release.
           </p>
           <CodeBlock className="mt-4" code={GITLAB} language="yaml" title="GitLab CI" />
+          <CodeBlock className="mt-4" code={AZURE} language="yaml" title="Azure Pipelines" />
+          <CodeBlock className="mt-4" code={BITBUCKET} language="yaml" title="Bitbucket Pipelines" />
+          <CodeBlock className="mt-4" code={JENKINS} language="groovy" title="Jenkinsfile" />
           <CodeBlock className="mt-4" code={SHELL} language="bash" title="any pipeline" />
         </Section>
 
@@ -394,7 +464,8 @@ locklint check db/migrate --baseline .locklint-baseline.json`}
         <Section id="engine" title="Engine library">
           <p className="prose-migra">
             The analyzer is a pure TypeScript function: no clock, network, filesystem or database. Embed it
-            in editors, dashboards or your own linter.
+            in editors, dashboards or your own linter. The <code>@locklint/engine</code> package is pending
+            the first npm release; until then import it from <code>packages/engine</code> in this repo.
           </p>
           <CodeBlock className="mt-4" code={ENGINE} language="ts" title="analyze.ts" />
           <p className="prose-migra mt-3">
@@ -415,8 +486,9 @@ locklint check db/migrate --baseline .locklint-baseline.json`}
           <p className="prose-migra">
             <code>locklint-lsp</code> speaks the Language Server Protocol over stdio, so any editor with an
             LSP client gets the same findings while you write a migration, including quick fixes that apply
-            the safe rewrite. Install it with <code>npm i -g @locklint/lsp</code>. A VS Code extension
-            wrapper lives in <code>editors/vscode</code>.
+            the safe rewrite. The <code>@locklint/lsp</code> package is pending the first npm release;
+            until then build it from source (<code>npm run build:lsp</code>). A VS Code extension wrapper
+            lives in <code>editors/vscode</code>.
           </p>
           <CodeBlock className="mt-4" language="toml" title="Helix (languages.toml)" code={HELIX} />
           <CodeBlock className="mt-4" language="lua" title="Neovim (init.lua)" code={NVIM} />

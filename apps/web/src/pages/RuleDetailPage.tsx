@@ -6,6 +6,8 @@ import { FindingCard } from '../components/FindingCard';
 import { ArrowRight, Lock } from '../components/Icons';
 import { SeverityBadge } from '../components/SeverityBadge';
 import { encodeState } from '../lib/share';
+import { ruleBreadcrumb, siteUrl } from '../lib/structuredData';
+import { useJsonLd } from '../lib/useJsonLd';
 import { useMeta } from '../lib/useMeta';
 
 export function RuleDetailPage() {
@@ -15,6 +17,8 @@ export function RuleDetailPage() {
     rule ? `${rule.id} ${rule.title} — LockLint` : 'Rule not found — LockLint',
     rule?.summary,
   );
+  const breadcrumb = rule ? ruleBreadcrumb(siteUrl(), rule.slug) : null;
+  useJsonLd(breadcrumb ? [breadcrumb] : []);
 
   const report = useMemo(
     () => (rule ? analyzeSql(rule.badExample, { policy: { failOn: 'high' } }) : null),
@@ -61,10 +65,15 @@ export function RuleDetailPage() {
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-fg sm:text-4xl">{rule.title}</h1>
           <p className="mt-3 text-sm leading-7 text-muted">{rule.summary}</p>
         </div>
-        <Link to={analyzerLink} className="btn-primary !py-2 !text-xs">
-          Try it in the analyzer
-          <ArrowRight className="h-4 w-4" />
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <a href={`${import.meta.env.BASE_URL}guides/${rule.slug}/`} className="btn-ghost !py-2 !text-xs">
+            Read the full guide
+          </a>
+          <Link to={analyzerLink} className="btn-primary !py-2 !text-xs">
+            Try it in the analyzer
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
       </div>
 
       <div className="mt-9 grid gap-6 lg:grid-cols-[1fr_300px]">

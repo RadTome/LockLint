@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_SQL_SIZE } from '../src/lib/limits';
 import { DEFAULT_STATE, decodeState, encodeState } from '../src/lib/share';
 
 describe('share tokens', () => {
@@ -11,7 +12,15 @@ describe('share tokens', () => {
   it('rejects malformed or unsupported tokens', () => {
     expect(decodeState('not-base64')).toBeNull();
     expect(decodeState(btoa(JSON.stringify({ v: 2, sql: 'x' })).replace(/=+$/, ''))).toBeNull();
-    expect(decodeState(encodeState({ ...DEFAULT_STATE, sql: 'x'.repeat(100_001) }))).toBeNull();
+    const oversized = btoa(JSON.stringify({ v: 1, sql: 'x'.repeat(MAX_SQL_SIZE + 1) }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    expect(decodeState(oversized)).toBeNull();
+  });
+
+  it('refuses to encode a share link over the SQL limit', () => {
+    expect(() => encodeState({ ...DEFAULT_STATE, sql: 'x'.repeat(MAX_SQL_SIZE + 1) })).toThrow(/100 KB/);
   });
 
   it('defaults invalid option fields instead of failing', () => {

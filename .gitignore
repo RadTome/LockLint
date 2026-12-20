@@ -12,3 +12,7 @@ apps/web/public/guides/
 apps/web/public/sitemap.xml
 apps/web/public/robots.txt
 apps/web/public/llms.txt
+*.vsix
+editors/vscode/out/
+apps/web/public/llms-full.txt
+apps/web/public/rules.json

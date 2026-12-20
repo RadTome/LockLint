@@ -1,5 +1,7 @@
 # GitHub Actions
 # Docs: https://github.com/RadToMe/LockLint
+# Channel status: works today. Pin a full commit SHA until the v1 tag is re-tagged;
+# releases use semver tags (vX.Y.Z) once .github/workflows/release.yml publishes one.
 name: Migration safety
 on:
   pull_request:
@@ -17,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: RadToMe/LockLint@v1
+      - uses: RadToMe/LockLint@872d4d0b6462148f70360033d7cf26fb4f947239
         with:
           path: 'db/migrate/**/*.sql'
           changed-from: auto

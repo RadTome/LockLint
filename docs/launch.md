@@ -6,13 +6,13 @@ Postgres people already are.
 
 ## Before you post
 
-- [ ] Replace placeholders: `REPO_URL`/`SITE_URL` (`apps/web/src/lib/site.ts`), badges and repo links (`README.md`), `repository` in every `package.json`, the `$id` in `locklint.schema.json`, and `RadToMe/LockLint@v1` in the docs.
-- [ ] Push the repo publicly. Add the GitHub description and topics: `postgres`, `postgresql`, `migration`, `database`, `devops`, `ci`, `linter`, `ddl`, `typescript`.
-- [ ] Enable Pages (Source: GitHub Actions) and let `deploy.yml` publish the playground. Replace the playground link in the README.
-- [ ] Publish the packages: `@locklint/engine` (needs the npm scope), `locklint` (CLI) and `@locklint/lsp`. Set the `NPM_TOKEN` secret. Re-add the npm badge to the README afterwards.
-- [ ] `git tag v1 && git push origin v1`, then create a GitHub release. Tick "Publish this Action to the GitHub Marketplace" (unique name required).
+- [ ] Replace placeholders: `REPO_URL`/`SITE_URL` (`apps/web/src/lib/site.ts`), badges and repo links (`README.md`), `repository` in every `package.json`, and the `$id` in `locklint.schema.json`.
+- [ ] Confirm the public GitHub description and topics: `postgres`, `postgresql`, `migration`, `database`, `devops`, `ci`, `linter`, `ddl`, `typescript`.
+- [ ] Enable Pages (Source: GitHub Actions) and let `deploy.yml` publish the playground.
+- [ ] Publish the packages: `@locklint/engine` (needs the npm scope), `locklint` (CLI) and `@locklint/lsp`. Set the `NPM_TOKEN` secret. Re-add the npm badge to the README afterwards, and only then flip the npm/npx instructions from "pending" to current.
+- [ ] Tag a semver release so `release.yml` runs: `git tag v0.1.0 && git push origin v0.1.0`, then review the GitHub release. Re-tag `v1` at the same commit only if you want a moving major alias. Tick "Publish this Action to the GitHub Marketplace" (unique name required).
 - [ ] Sanity-check the demo on a phone-sized viewport and the README rendering.
-- [ ] Set a social preview image (GitHub requires PNG; export `docs/banner.svg` or take a playground screenshot).
+- [ ] Set the GitHub social preview image (Settings → General → Social preview) to `apps/web/public/og.png` (1200×630). The OG/Twitter meta tags already point at `${SITE_URL}/og.png`; the editable source artwork is `docs/og-card.svg`.
 
 ## Show HN
 
@@ -85,10 +85,10 @@ self-promotion rules first; comment in the subreddit before posting.
 3/ It also generates the safe version: add nullable, backfill in batches,
    validate a CHECK, then SET NOT NULL. No database connection, ever.
 
-4/ Three ways to use it:
+4/ Ways to use it:
    - browser playground (nothing uploaded)
-   - npx locklint check db/migrate
    - GitHub Action with SARIF for code scanning
+   - Docker or a source checkout today; npx locklint check db/migrate after the first npm release
 
 5/ Repo + playground here: <link>
    Stars, rule ideas and false-positive reports are welcome.

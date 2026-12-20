@@ -1,5 +1,5 @@
 # Build the CLI once, then ship a small non-root runtime image.
-FROM node:25-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json tsconfig.base.json ./
@@ -13,7 +13,7 @@ COPY packages/engine packages/engine
 COPY packages/cli packages/cli
 RUN npm run build:engine && npm run build:cli && npm prune --omit=dev
 
-FROM node:25-alpine
+FROM node:24-alpine
 WORKDIR /app
 COPY --from=build --chown=node:node /app/node_modules node_modules
 COPY --from=build --chown=node:node /app/packages/engine/package.json packages/engine/package.json

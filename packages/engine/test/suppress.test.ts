@@ -51,6 +51,26 @@ ALTER TABLE a ADD COLUMN x text NOT NULL;`);
     expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(true);
   });
 
+  it('ignores directives inside E-strings with escaped quotes', () => {
+    const report = analyzeSql(`SELECT E'it\\'s -- locklint:ignore-file all';
+ALTER TABLE a ADD COLUMN x text NOT NULL;`);
+    expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(true);
+  });
+
+  it('does not let an unknown rule token silence every rule', () => {
+    const typo = analyzeSql(`-- locklint:ignore MS00X
+ALTER TABLE a ADD COLUMN x text NOT NULL;`);
+    expect(typo.findings.some((f) => f.ruleId === 'MS001')).toBe(true);
+
+    const fileTypo = analyzeSql(`-- locklint:ignore-file NOT_A_RULE
+ALTER TABLE a ADD COLUMN x text NOT NULL;`);
+    expect(fileTypo.findings.some((f) => f.ruleId === 'MS001')).toBe(true);
+
+    const bare = analyzeSql(`-- locklint:ignore
+ALTER TABLE a ADD COLUMN x text NOT NULL;`);
+    expect(bare.findings).toHaveLength(0);
+  });
+
   it('supports programmatic suppressions (baseline entries)', () => {
     const report = analyzeSql(TWO_DANGEROUS, { suppress: [{ ruleId: 'MS001' }] });
     expect(report.findings.some((f) => f.ruleId === 'MS001')).toBe(false);

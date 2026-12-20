@@ -23,6 +23,15 @@ const esc = (value) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+/**
+ * Serialize JSON-LD nodes into the single script the client hook also manages,
+ * escaping "<" so SQL or titles cannot close the tag.
+ */
+function jsonLdScripts(nodes) {
+  if (nodes.length === 0) return '';
+  return `<script type="application/ld+json" id="route-jsonld">${JSON.stringify(nodes).replace(/</g, '\\u003c')}</script>`;
+}
+
 /** Replace per-route metadata. Uses replacer functions so "$" in text is safe. */
 function withMeta(html, route) {
   const url = `${SITE}${route.path}`;
@@ -51,7 +60,7 @@ const vite = await createServer({
 });
 
 try {
-  const { PRERENDER_ROUTES, renderRoute } = await vite.ssrLoadModule('/src/prerender.tsx');
+  const { PRERENDER_ROUTES, renderRoute, jsonLdForRoute } = await vite.ssrLoadModule('/src/prerender.tsx');
   const template = await readFile(join(DIST, 'index.html'), 'utf8');
   const basePrefix = (process.env.VITE_BASE ?? '/').replace(/\/$/, '');
   const normalizedTemplate = basePrefix
@@ -61,21 +70,23 @@ try {
   for (const route of PRERENDER_ROUTES) {
     const markup = renderRoute(route.path);
     if (!markup) throw new Error(`Empty prerender for ${route.path}`);
-    const html = withMeta(normalizedTemplate, route).replace(
-      '<div id="root"></div>',
-      `<div id="root">${markup}</div>`,
-    );
+    const structuredData = jsonLdScripts(jsonLdForRoute(route.path, SITE));
+    const html = withMeta(normalizedTemplate, route)
+      .replace('<div id="root"></div>', () => `<div id="root">${markup}</div>`)
+      .replace('</head>', () => `${structuredData}\n</head>`);
     const target = route.path === '/' ? join(DIST, 'index.html') : join(DIST, `${route.path.slice(1)}.html`);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, html, 'utf8');
   }
 
-  // GitHub Pages serves 404.html for unknown paths; boot the SPA from a clean shell with valid meta tags.
+  // GitHub Pages serves 404.html for unknown paths. Prerender the not-found route so
+  // the fallback has the same chrome (skip link, landmarks) as every other page; the
+  // SPA then boots over it.
   const fallback = withMeta(normalizedTemplate, {
     path: '/',
     title: PRERENDER_ROUTES[0].title,
     description: PRERENDER_ROUTES[0].description,
-  });
+  }).replace('<div id="root"></div>', () => `<div id="root">${renderRoute('/404')}</div>`);
   await writeFile(join(DIST, '404.html'), fallback, 'utf8');
 
   console.log(`Prerendered ${PRERENDER_ROUTES.length} routes for ${SITE}.`);

@@ -2,17 +2,19 @@ import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { analyzeSql } from '@locklint/engine';
-import type { PolicyConfig, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
+import type { AnalysisReport, PolicyConfig, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
 import { parseBaseline, suppressionsFor } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
 import { hasGlobChars, matchPattern } from './glob.js';
 import {
+  detectUnsupportedEncoding,
   expandInputs,
   filterChangedByInputs,
   FORMATS,
   formatEmpty,
   formatReports,
   githubAnnotations,
+  guardPluginFindings,
   listChangedSql,
   loadConfig,
   loadPlugins,
@@ -20,6 +22,7 @@ import {
   mergePolicy,
   SEVERITIES,
   SIZES,
+  sqlSizeLimitError,
 } from './run.js';
 import type { FileReport, Format, ProjectConfig } from './run.js';
 
@@ -306,7 +309,11 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
       findings: '0',
       'files-checked': '0',
     };
-    await emitOutputs(outputs);
+    try {
+      await emitOutputs(outputs);
+    } catch {
+      // The output file itself is unwritable; the exit code still reports the failure.
+    }
     return { exitCode: 2, outputs };
   };
 
@@ -460,7 +467,7 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     } catch (error) {
       return failUsage(`Could not list changed files: ${(error as Error).message}`);
     }
-    matchedLocalFiles = filterChangedByInputs(changed, targetInputs);
+    matchedLocalFiles = filterChangedByInputs(changed, targetInputs, workDir);
   } else {
     try {
       const hasOnlyGlobs = targetInputs.every((item) => hasGlobChars(item));
@@ -508,7 +515,7 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     const resolvedOut = resolve(workspaceRoot, rawOutput);
     await makeDir(dirname(resolvedOut), { recursive: true });
     await write(resolvedOut, content.endsWith('\n') ? content : `${content}\n`);
-    return rawOutput;
+    return resolvedOut;
   };
 
   const safeUpsertComment = async (body: string, updateOnlyIfExisting: boolean): Promise<void> => {
@@ -542,28 +549,38 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     const emptyMsg = effectiveChangedFrom
       ? `No changed .sql migration files matched since '${effectiveChangedFrom}'.`
       : `No files matched '${rawPath || DEFAULT_PATH}'.`;
-    out(annotations ? workflowCommand(effectiveChangedFrom ? 'notice' : 'warning', emptyMsg) : emptyMsg);
+    const exitCode = failOnEmpty ? 1 : 0;
+    const level = failOnEmpty ? 'error' : effectiveChangedFrom ? 'notice' : 'warning';
+    out(annotations || failOnEmpty ? workflowCommand(level, emptyMsg) : emptyMsg);
 
-    const writtenReport = await writeReportFile(formatEmpty(format, emptyMsg));
     const emptyMarkdown = `# LockLint report\n\n${emptyMsg}\n`;
-
-    if (summary && env.GITHUB_STEP_SUMMARY) {
-      await append(env.GITHUB_STEP_SUMMARY, `${emptyMarkdown}\n`);
+    let writtenReport: string;
+    try {
+      writtenReport = await writeReportFile(formatEmpty(format, emptyMsg));
+      if (summary && env.GITHUB_STEP_SUMMARY) {
+        await append(env.GITHUB_STEP_SUMMARY, `${emptyMarkdown}\n`);
+      }
+    } catch (error) {
+      return failUsage(`Could not write report output: ${(error as Error).message}`);
     }
     if (comment) {
       await safeUpsertComment(`${COMMENT_MARKER}\n${emptyMarkdown}`, true);
     }
 
-    const exitCode = failOnEmpty ? 1 : 0;
     const outputs = {
       'exit-code': String(exitCode),
       report: writtenReport,
       passed: exitCode === 0 ? 'true' : 'false',
-      score: '100',
+      // Keep score consistent with the exit code: a fail-on-empty run is not a 100.
+      score: exitCode === 0 ? '100' : '0',
       findings: '0',
       'files-checked': '0',
     };
-    await emitOutputs(outputs);
+    try {
+      await emitOutputs(outputs);
+    } catch (error) {
+      return failUsage(`Could not write action outputs: ${(error as Error).message}`);
+    }
     return { exitCode, outputs };
   }
 
@@ -590,8 +607,12 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
   // Plugins
   const inputPlugins = await parseListInput(rawPlugins, workDir);
   let plugins: RulePlugin[];
+  let pluginIssues: string[];
   try {
     plugins = await loadPlugins([...(config.plugins ?? []), ...inputPlugins], workDir);
+    const guarded = guardPluginFindings(plugins);
+    plugins = guarded.plugins;
+    pluginIssues = guarded.issues;
   } catch (error) {
     return failUsage((error as Error).message);
   }
@@ -604,6 +625,14 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
       sql = await read(absPath);
     } catch {
       return failUsage(`Could not read ${repoRel}.`);
+    }
+    const encodingIssue = detectUnsupportedEncoding(sql);
+    if (encodingIssue) {
+      return failUsage(`${repoRel}: ${encodingIssue}. Re-save the migration as UTF-8.`);
+    }
+    const sizeIssue = sqlSizeLimitError(repoRel, sql);
+    if (sizeIssue) {
+      return failUsage(sizeIssue);
     }
     let filePolicy = basePolicy;
     for (const override of config.overrides ?? []) {
@@ -618,15 +647,21 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     const suppress = baselineSetting
       ? [...suppressionsFor(baseline, localRel), ...(localRel !== repoRel ? suppressionsFor(baseline, repoRel) : [])]
       : [];
-    results.push({
-      file: repoRel,
-      report: analyzeSql(sql, {
+    let report: AnalysisReport;
+    try {
+      report = analyzeSql(sql, {
         policy: filePolicy,
         includeInfo: !noInfo,
         suppress,
         plugins,
-      }),
-    });
+      });
+    } catch (error) {
+      return failUsage(`Could not analyze ${repoRel}: ${(error as Error).message}`);
+    }
+    if (pluginIssues.length > 0) {
+      return failUsage(pluginIssues[0]!);
+    }
+    results.push({ file: repoRel, report });
   }
 
   const totalFindings = results.reduce((sum, { report }) => sum + report.findings.length, 0);
@@ -636,7 +671,12 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
 
   // Primary formatted report output.
   const formatted = formatReports(results, format, fix);
-  const writtenReport = await writeReportFile(formatted);
+  let writtenReport: string;
+  try {
+    writtenReport = await writeReportFile(formatted);
+  } catch (error) {
+    return failUsage(`Could not write report output: ${(error as Error).message}`);
+  }
   if (!rawOutput || format !== 'sarif') {
     out(formatted);
   } else {
@@ -656,7 +696,11 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     format === 'markdown' ? formatted : formatReports(results, 'markdown', fix);
 
   if (summary && env.GITHUB_STEP_SUMMARY) {
-    await append(env.GITHUB_STEP_SUMMARY, `${truncateMarkdown(markdownReport, MAX_SUMMARY_CHARS)}\n`);
+    try {
+      await append(env.GITHUB_STEP_SUMMARY, `${truncateMarkdown(markdownReport, MAX_SUMMARY_CHARS)}\n`);
+    } catch (error) {
+      return failUsage(`Could not write job summary: ${(error as Error).message}`);
+    }
   }
 
   if (comment) {
@@ -672,7 +716,11 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     findings: String(totalFindings),
     'files-checked': String(results.length),
   };
-  await emitOutputs(outputs);
+  try {
+    await emitOutputs(outputs);
+  } catch (error) {
+    return failUsage(`Could not write action outputs: ${(error as Error).message}`);
+  }
 
   return { exitCode, outputs };
 }

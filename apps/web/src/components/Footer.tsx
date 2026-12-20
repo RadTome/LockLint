@@ -14,6 +14,7 @@ const COLUMNS: Array<{ title: string; links: FooterLink[] }> = [
     links: [
       { to: '/analyzer', label: 'Migration analyzer' },
       { to: '/rules', label: 'Rule catalog' },
+      { href: `${import.meta.env.BASE_URL}guides/`, label: 'Guides' },
       { to: '/docs', label: 'Documentation' },
     ],
   },
@@ -72,7 +73,7 @@ export function Footer() {
       <div className="border-t border-line/70">
         <div className="container-page flex flex-col gap-2 py-5 text-xs text-faint sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} LockLint. Built for people who are on call.</p>
-          <p className="font-mono">Postgres 12–18 · deterministic · MIT</p>
+          <p className="font-mono">Postgres 9–18 · deterministic · MIT</p>
         </div>
       </div>
     </footer>

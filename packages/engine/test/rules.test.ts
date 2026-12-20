@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql } from '@locklint/engine';
-import type { AnalyzeOptions, RulePlugin } from '@locklint/engine';
+import { analyzeSql, buildRewrite } from '@locklint/engine';
+import type { AnalyzeOptions, Operation, RulePlugin } from '@locklint/engine';
 
 function ruleIds(sql: string, options: AnalyzeOptions = {}): string[] {
   return analyzeSql(sql, options).findings.map((f) => f.ruleId);
@@ -144,7 +144,109 @@ describe('severity and context', () => {
   });
 });
 
+describe('inline constraints, false positives and context', () => {
+  it('does not flag NOT NULL that only appears inside a CHECK body', () => {
+    const ids = ruleIds('ALTER TABLE users ADD COLUMN email text CHECK (email IS NOT NULL);');
+    expect(ids).not.toContain('MS001');
+    expect(ids).not.toContain('MS019');
+  });
+
+  it('still flags a real NOT NULL column without a default', () => {
+    expect(ruleIds('ALTER TABLE users ADD COLUMN email text NOT NULL;')).toContain('MS001');
+  });
+
+  it('flags serial and inline UNIQUE / PRIMARY KEY / REFERENCES', () => {
+    expect(ruleIds('ALTER TABLE users ADD COLUMN id serial;')).toContain('MS002');
+    expect(ruleIds('ALTER TABLE users ADD COLUMN email text UNIQUE;')).toContain('MS009');
+    expect(ruleIds('ALTER TABLE users ADD COLUMN id int PRIMARY KEY;')).toContain('MS009');
+    expect(ruleIds('ALTER TABLE orders ADD COLUMN customer_id int REFERENCES customers (id);')).toContain('MS007');
+  });
+
+  it('treats ON DELETE SET DEFAULT as a NOT NULL scan, not a default', () => {
+    const sql = 'ALTER TABLE t ADD COLUMN c int NOT NULL REFERENCES u(id) ON DELETE SET DEFAULT;';
+    const report = analyzeSql(sql);
+    const ids = report.findings.map((f) => f.ruleId);
+    expect(ids).toContain('MS001');
+    expect(ids).not.toContain('MS024');
+    expect(report.findings.find((f) => f.ruleId === 'MS007')?.rewrite).toContain('ON DELETE SET DEFAULT');
+  });
+
+  it('keeps nextval string literals intact in the MS002 rewrite', () => {
+    const report = analyzeSql("ALTER TABLE t ADD COLUMN c text DEFAULT nextval('s');");
+    const ms002 = report.findings.find((f) => f.ruleId === 'MS002');
+    expect(ms002?.rewrite).toBe(`-- 1. Add the column without its volatile default:
+ALTER TABLE t ADD COLUMN c text;
+
+-- 2. Backfill in batches, then re-attach the default for new rows:
+UPDATE t SET c = nextval('s') WHERE c IS NULL;
+ALTER TABLE t ALTER COLUMN c SET DEFAULT nextval('s');`);
+  });
+
+  it('never rewrites EXCLUDE as UNIQUE', () => {
+    const report = analyzeSql(
+      'ALTER TABLE bookings ADD CONSTRAINT no_overlap EXCLUDE USING gist (room WITH =, during WITH &&);',
+    );
+    const ms009 = report.findings.find((f) => f.ruleId === 'MS009');
+    expect(ms009).toBeDefined();
+    expect(ms009?.rewrite).not.toContain('UNIQUE');
+    expect(ms009?.rewrite).toContain('EXCLUDE USING gist');
+  });
+
+  it('preserves quoted and mixed-case identifiers in rewrites', () => {
+    const report = analyzeSql('ALTER TABLE "User Events" ADD COLUMN "Email" text NOT NULL;');
+    const ms001 = report.findings.find((f) => f.ruleId === 'MS001');
+    expect(ms001?.rewrite).toContain('ALTER TABLE "User Events" ADD COLUMN "Email" text;');
+    expect(ms001?.rewrite).toContain('CHECK ("Email" IS NOT NULL)');
+
+    const fk = analyzeSql(
+      'ALTER TABLE orders ADD CONSTRAINT "Order FK" FOREIGN KEY (customer_id) REFERENCES customers (id);',
+    );
+    expect(fk.findings.find((f) => f.ruleId === 'MS007')?.rewrite).toContain('CONSTRAINT "Order FK"');
+  });
+
+  it('recognizes LOCK without the TABLE keyword', () => {
+    expect(ruleIds('LOCK users IN ACCESS EXCLUSIVE MODE;')).toContain('MS031');
+  });
+
+  it('flags VACUUM and REFRESH MATERIALIZED VIEW CONCURRENTLY inside a transaction', () => {
+    expect(ruleIds('BEGIN; VACUUM t; COMMIT;')).toContain('MS006');
+    expect(ruleIds('BEGIN; REFRESH MATERIALIZED VIEW CONCURRENTLY mv; COMMIT;')).toContain('MS006');
+    expect(ruleIds('VACUUM t;')).not.toContain('MS006');
+  });
+});
+
 describe('rewrites stay executable', () => {
+  it('emits exactly one statement terminator per rewrite statement', () => {
+    const base: Operation = {
+      statementIndex: 0,
+      line: 1,
+      kind: 'drop_constraint',
+      raw: 'DROP CONSTRAINT users_plan_nn;',
+      table: 'users',
+      constraintName: 'users_plan_nn;',
+      inTransaction: false,
+      details: {},
+    };
+    const dropped = buildRewrite('MS028', base);
+    expect(dropped).toBe('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_plan_nn;');
+    expect(dropped).not.toContain(';;');
+
+    expect(
+      buildRewrite('MS007', {
+        ...base,
+        kind: 'add_constraint',
+        column: 'plan',
+        raw: 'ADD CONSTRAINT users_plan_fk FOREIGN KEY (plan) REFERENCES plans (id);',
+        constraintName: 'users_plan_fk;',
+      }),
+    ).not.toContain(';;');
+
+    expect(
+      buildRewrite('MS030', { ...base, kind: 'add_column', raw: 'ADD COLUMN x int;', constraintName: undefined }),
+    ).toBe(`-- Split each action into its own statement so locks are as short as possible:
+ALTER TABLE users ADD COLUMN x int;`);
+  });
+
   it('keeps the full ALTER TABLE statement in the MS019 rewrite', () => {
     const report = analyzeSql('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
     const finding = report.findings.find((f) => f.ruleId === 'MS019');

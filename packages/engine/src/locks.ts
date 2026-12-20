@@ -89,6 +89,7 @@ export function getLockInfo(operation: Operation): LockInfo | undefined {
           : lock('ACCESS EXCLUSIVE', 'scan', true, true, 'Blocks all reads and writes on the materialized view.');
       }
       if (d.vacuumFull || d.cluster) return lock('ACCESS EXCLUSIVE', 'rewrite', true, true);
+      if (d.vacuum) return lock('SHARE UPDATE EXCLUSIVE', 'scan', false, false, 'Does not block ordinary reads or writes.');
       if (d.concurrently) return lock('SHARE UPDATE EXCLUSIVE', 'index_build', false, false);
       return lock('SHARE', 'index_build', false, true);
     case 'create_table':

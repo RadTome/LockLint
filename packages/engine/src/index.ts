@@ -1,6 +1,6 @@
 export * from './types.js';
 export { RULES, RULE_BY_ID, getRule } from './catalog.js';
-export { parseSql, splitSqlChunks, normalizeSql, stripSqlComments } from './parser.js';
+export { parseSql, splitSqlChunks, normalizeSql, stripSqlComments, dollarQuoteTagLength, firstCodeOffset } from './parser.js';
 export { extractOperations, extractAllOperations, splitTopLevel, isVolatileDefault } from './operations.js';
 export { getLockInfo, lockRank, sizeEscalation } from './locks.js';
 export { evaluateRules } from './rules.js';
@@ -10,5 +10,5 @@ export { applySuppressions, extractIgnoreDirectives } from './suppress.js';
 export type { IgnoreDirective } from './suppress.js';
 export { normalizePolicy, applyPolicy, DEFAULT_POLICY } from './policy.js';
 export { scoreFindings, countSeverities } from './score.js';
-export { analyzeSql, ENGINE_VERSION, SCHEMA_VERSION, MAX_SQL_BYTES } from './analyze.js';
+export { analyzeSql, ENGINE_VERSION, SCHEMA_VERSION, MAX_SQL_BYTES, sqlByteLength, exceedsSqlLimit } from './analyze.js';
 export { formatMarkdown, formatSarif, formatSarifBatch } from './format.js';

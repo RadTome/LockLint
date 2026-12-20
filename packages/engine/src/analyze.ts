@@ -17,7 +17,22 @@ import type {
 
 export const ENGINE_VERSION = '0.1.0';
 export const SCHEMA_VERSION = 1 as const;
+/** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 export const MAX_SQL_BYTES = 100 * 1024;
+
+/** Length of `sql` in UTF-8 bytes (the unit MAX_SQL_BYTES uses). */
+export function sqlByteLength(sql: string): number {
+  return new TextEncoder().encode(sql).length;
+}
+
+/**
+ * Guard for hosts (CLI, LSP, web) that want to reject oversized input before
+ * analysis. The engine itself stays permissive so small callers can raise or
+ * lower the limit.
+ */
+export function exceedsSqlLimit(sql: string, maxBytes = MAX_SQL_BYTES): boolean {
+  return sqlByteLength(sql) > maxBytes;
+}
 
 function riskiestLock(findings: Finding[]): string | null {
   let best: LockInfo | undefined;
@@ -87,10 +102,13 @@ export function analyzeSql(sql: string, options: AnalyzeOptions = {}): AnalysisR
 
   findings = applySuppressions(findings, statements, extractIgnoreDirectives(sql), options.suppress);
 
+  // The cap only limits what is rendered. Policy (and the summary) must see
+  // every finding, otherwise a truncated critical finding could make a
+  // failing migration look green.
   const maxFindings = Math.max(1, Math.min(2000, options.maxFindings ?? 500));
-  findings = findings.slice(0, maxFindings);
-
   const applied = applyPolicy(findings, policy);
+  const visibleFindings = applied.findings.slice(0, maxFindings);
+
   const statementSummaries: StatementSummary[] = statements.map((s) => ({
     index: s.index,
     line: s.startLine,
@@ -103,7 +121,7 @@ export function analyzeSql(sql: string, options: AnalyzeOptions = {}): AnalysisR
     schemaVersion: SCHEMA_VERSION,
     engineVersion: ENGINE_VERSION,
     statements: statementSummaries,
-    findings: applied.findings,
+    findings: visibleFindings,
     summary: summarize(
       applied.findings,
       statements.length,

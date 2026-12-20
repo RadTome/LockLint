@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { analyzeSql, parseSql } from '@locklint/engine';
+import { analyzeSql, exceedsSqlLimit, MAX_SQL_BYTES, parseSql, sqlByteLength } from '@locklint/engine';
 import type { Severity } from '@locklint/engine';
 
 /**
@@ -44,7 +44,31 @@ interface TrackedDiagnostic {
   diagnostic: LspDiagnostic;
   ruleId: string;
   line: number;
+  statementIndex: number;
   rewrite?: string;
+}
+
+/** Character offset -> LSP position (line, UTF-16 column). */
+function offsetToPosition(text: string, offset: number): { line: number; character: number } {
+  let line = 0;
+  let lineStart = 0;
+  const limit = Math.max(0, Math.min(offset, text.length));
+  for (let i = 0; i < limit; i++) {
+    if (text[i] === '\n') {
+      line++;
+      lineStart = i + 1;
+    }
+  }
+  return { line, character: limit - lineStart };
+}
+
+/** Exact character range of every parsed statement, from lexer offsets. */
+function statementSpans(_text: string, statements: ReturnType<typeof parseSql>): Map<number, { start: number; end: number }> {
+  const spans = new Map<number, { start: number; end: number }>();
+  for (const statement of statements) {
+    spans.set(statement.index, { start: statement.startOffset, end: statement.endOffset });
+  }
+  return spans;
 }
 
 /** Frame a JSON-RPC message with the LSP base protocol header. */
@@ -163,6 +187,21 @@ export class LockLintServer {
 
   private publish(uri: string): JsonRpcMessage {
     const text = this.documents.get(uri) ?? '';
+    if (exceedsSqlLimit(text)) {
+      const diagnostic: LspDiagnostic = {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+        severity: 1,
+        code: 'SQL_TOO_LARGE',
+        source: 'locklint',
+        message: `SQL document is ${sqlByteLength(text)} bytes, which exceeds the ${MAX_SQL_BYTES}-byte limit. Split it into smaller statements or files.`,
+      };
+      this.latest.set(uri, [{ diagnostic, ruleId: 'SQL_TOO_LARGE', line: 1, statementIndex: -1 }]);
+      return {
+        jsonrpc: '2.0',
+        method: 'textDocument/publishDiagnostics',
+        params: { uri, diagnostics: [diagnostic] },
+      };
+    }
     const lines = text.split(/\r?\n/);
     const report = analyzeSql(text);
     const tracked: TrackedDiagnostic[] = report.findings.map((finding) => {
@@ -176,6 +215,7 @@ export class LockLintServer {
       return {
         ruleId: finding.ruleId,
         line: finding.line,
+        statementIndex: finding.statementIndex,
         rewrite: finding.rewrite,
         diagnostic: {
           range: { start: { line, character: 0 }, end: { line, character: Math.max(1, lineLength) } },
@@ -198,19 +238,21 @@ export class LockLintServer {
   private codeActions(uri: string, startLine: number, endLine: number): unknown[] {
     const tracked = this.latest.get(uri) ?? [];
     const docText = this.documents.get(uri) ?? '';
-    const lines = docText.split(/\r?\n/);
+    const eol = docText.includes('\r\n') ? '\r\n' : '\n';
     const statements = parseSql(docText);
+    const spans = statementSpans(docText, statements);
     const actions: unknown[] = [];
 
     for (const entry of tracked) {
       if (!entry.rewrite) continue;
-      const statement = statements.find((item) => entry.line >= item.startLine && entry.line <= item.endLine);
-      if (!statement) continue;
-      const stmtStart = statement.startLine - 1;
-      const stmtEnd = statement.endLine - 1;
-      if (stmtEnd < startLine || stmtStart > endLine) continue;
-      const lastLine = Math.min(stmtEnd, Math.max(0, lines.length - 1));
-      const end = { line: lastLine, character: lines[lastLine]?.length ?? 0 };
+      const span = spans.get(entry.statementIndex);
+      if (!span) continue;
+      const range = {
+        start: offsetToPosition(docText, span.start),
+        end: offsetToPosition(docText, span.end),
+      };
+      // Ignore quick fixes for statements outside the requested line range.
+      if (range.end.line < startLine || range.start.line > endLine) continue;
       actions.push({
         title: `Apply LockLint safe rewrite (${entry.ruleId})`,
         kind: 'quickfix',
@@ -219,8 +261,8 @@ export class LockLintServer {
           changes: {
             [uri]: [
               {
-                range: { start: { line: stmtStart, character: 0 }, end },
-                newText: entry.rewrite,
+                range,
+                newText: eol === '\n' ? entry.rewrite : entry.rewrite.replace(/\r?\n/g, eol),
               },
             ],
           },

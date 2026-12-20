@@ -5,11 +5,11 @@
 [![CI](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
-[![Postgres 12–18](https://img.shields.io/badge/postgres-12%E2%80%9318-336791.svg)](#)
+[![Postgres 9–18](https://img.shields.io/badge/postgres-9%E2%80%9318-336791.svg)](#)
 
 ![LockLint](docs/banner.svg?v=2)
 
-**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Docs](https://radtome.github.io/LockLint/docs)**
+**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Guides](https://radtome.github.io/LockLint/guides/)** · **[Docs](https://radtome.github.io/LockLint/docs)**
 
 LockLint is a free, open-source, lock-aware static analyzer for Postgres migrations. Paste SQL in the browser playground and get findings with lock modes, severity, a risk score, and safe multi-step rewrites. The same deterministic engine powers a CLI, a GitHub Action, and a TypeScript library.
 
@@ -64,17 +64,23 @@ The short version: LockLint is the one that hands you the fixed migration, not j
 
 ## Quick start
 
+### Where LockLint runs today
+
+| Channel | Status |
+| --- | --- |
+| [Browser playground](https://radtome.github.io/LockLint/analyzer) | Works: the analyzer runs entirely in your browser. |
+| [GitHub Action](#github-action) | Works: pin a full commit SHA until `v1` is re-tagged. |
+| Docker | Works: build the image from this repository. |
+| From source | Works: `npm install`, then build the engine and CLI. |
+| npm / npx | Pending the first npm release: `locklint`, `@locklint/engine` and `@locklint/lsp` are not published yet. |
+
 ### Browser playground
 
 Open the analyzer, paste a migration, and read the report. It runs entirely in your browser. `npm run dev` serves it locally.
 
-### CLI
+### CLI (from source)
 
-```bash
-npx locklint check db/migrate/042_add_plan.sql
-```
-
-From this repository:
+The `locklint` npm package is pending the first release. From a checkout:
 
 ```bash
 npm install
@@ -82,7 +88,13 @@ npm run build:engine && npm run build:cli
 node packages/cli/dist/cli.js check migration.sql
 ```
 
-Options:
+After the first npm release:
+
+```bash
+npx locklint check db/migrate/042_add_plan.sql
+```
+
+Options (run the `locklint` binary after a build or a global install):
 
 ```bash
 locklint check db/migrate                          # every .sql file in a directory
@@ -107,17 +119,19 @@ Exit codes: `0` passed, `1` policy failure, `2` usage or IO error.
 
 ### Docker and pre-commit
 
+Docker works today:
+
 ```bash
 docker build -t locklint .
 docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate
 ```
 
-With [pre-commit](https://pre-commit.com), add the hook to `.pre-commit-config.yaml`:
+With [pre-commit](https://pre-commit.com), the hook installs the `locklint` npm package, so it works after the first npm release:
 
 ```yaml
 repos:
   - repo: https://github.com/RadToMe/LockLint
-    rev: v1
+    rev: v0.1.0   # the latest vX.Y.Z release tag
     hooks:
       - id: locklint
 ```
@@ -183,7 +197,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: RadToMe/LockLint@v1
+      - uses: RadToMe/LockLint@872d4d0b6462148f70360033d7cf26fb4f947239
         with:
           path: "db/migrate/**/*.sql"
           changed-from: auto                # check only migrations changed in this PR
@@ -197,21 +211,21 @@ jobs:
           sarif_file: locklint.sarif
 ```
 
-The Action lives at the repository root, so any repository can consume it once this project is public:
+The Action lives at the repository root, so any repository can consume it. Pin a full commit SHA until `v1` is re-tagged:
 
 ```yaml
-- uses: <owner>/<repo>@v1        # latest v1 release (recommended)
-- uses: <owner>/<repo>@v1.2.3    # or pin an exact tag
-- uses: <owner>/<repo>@<sha>     # or pin a commit
+- uses: RadToMe/LockLint@872d4d0b6462148f70360033d7cf26fb4f947239
 ```
 
-Tag a release with `git tag v1 && git push origin v1` (move the `v1` tag on every compatible release). A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
+Releases use semver tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) triggers on `v*.*.*` (for example `v0.1.0`), so pin `@v0.1.0` once a release exists. The existing `v1` tag points at an older composite action and is not the current code. A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
 
 The Action runs directly on GitHub's built-in `node24` runtime with zero runtime dependencies (sub-second startup, works on Linux, macOS, and Windows), appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
 
 > **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. LockLint warns gracefully instead of crashing on HTTP 403; use a separate `pull_request_target` workflow if you want PR comments on fork PRs.
 
 ### Engine as a library
+
+After the first npm release you can import `@locklint/engine`; until then import it from `packages/engine` in this repository.
 
 ```ts
 import { analyzeSql } from '@locklint/engine';
@@ -225,26 +239,26 @@ console.log(report.summary.score, report.findings);
 `locklint-lsp` is a dependency-free Language Server: open a migration in Helix, Neovim, VS Code or any LSP client and get the same diagnostics while you type, plus quick fixes that apply the safe rewrite.
 
 ```bash
-npm install -g @locklint/lsp   # exposes locklint-lsp
+npm install -g @locklint/lsp   # exposes locklint-lsp, after the first npm release
 ```
 
-See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`editors/vscode`](editors/vscode) for the VS Code extension.
+Until then, build it from this repository with `npm run build:lsp`. See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`editors/vscode`](editors/vscode) for the VS Code extension.
 
 ## Rules
 
-34 lock-aware rules (`MS001`–`MS034`) cover rewrites, locking, data loss, constraints, indexes, partitions, transactions and more. Every rule has a stable ID, a severity, a lock explanation, a dangerous example and a safe pattern. Browse the catalog in the playground at `/rules`, or run `locklint rules`.
+34 lock-aware rules (`MS001`–`MS034`) cover rewrites, locking, data loss, constraints, indexes, partitions, transactions and more. Every rule has a stable ID, a severity, a lock explanation, a dangerous example and a safe pattern. Browse the catalog at `/rules`, read the full guides at [`/guides/`](https://radtome.github.io/LockLint/guides/), or run `locklint rules`.
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
 | `packages/engine` | Pure TypeScript parser, rules, lock model, policy, scoring, rewrites, Markdown/SARIF |
-| `packages/cli` | CI checker with `pretty/json/markdown/sarif/github` output and exit codes |
+| `packages/cli` | CI checker with `pretty/json/markdown/sarif/github/junit/html` output and exit codes |
 | `packages/lsp` | Language Server (`locklint-lsp`) for live editor diagnostics |
 | `editors/vscode` | VS Code extension wrapper around the language server |
 | `apps/web` | React + Vite playground, rule catalog, docs and static SEO guides |
 | `action.yml` | Zero-dependency Node 24 GitHub Action (SARIF, annotations, job summary, PR comments) |
-| `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots and llms.txt |
+| `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots, llms.txt/llms-full.txt and rules.json |
 | `scripts/e2e-smoke.mjs` | Serves the production build and verifies the deployment artifacts |
 | `docs/` | README banner and the launch kit |
 

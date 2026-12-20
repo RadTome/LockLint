@@ -1,4 +1,5 @@
 import type { Severity, TableSizeHint } from '@locklint/engine';
+import { fitsSqlLimit, MAX_SQL_KB, MAX_SQL_SIZE, sqlByteLength } from './limits';
 
 export interface AnalyzerState {
   v: 1;
@@ -30,8 +31,18 @@ function fromBase64Url(value: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
+/** Thrown when the SQL in a state is too large to put in a share link. */
+export class SqlTooLargeError extends Error {
+  constructor(bytes: number) {
+    super(`SQL is ${bytes.toLocaleString()} bytes; share links are limited to ${MAX_SQL_KB} KB (${MAX_SQL_SIZE.toLocaleString()} bytes).`);
+    this.name = 'SqlTooLargeError';
+  }
+}
+
 /** Encode analyzer state into a compact, URL-safe share token. */
 export function encodeState(state: AnalyzerState): string {
+  const bytes = sqlByteLength(state.sql);
+  if (!fitsSqlLimit(state.sql)) throw new SqlTooLargeError(bytes);
   return toBase64Url(new TextEncoder().encode(JSON.stringify(state)));
 }
 
@@ -39,7 +50,7 @@ export function encodeState(state: AnalyzerState): string {
 export function decodeState(token: string): AnalyzerState | null {
   try {
     const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(token))) as Partial<AnalyzerState>;
-    if (parsed.v !== 1 || typeof parsed.sql !== 'string' || parsed.sql.length > 100_000) return null;
+    if (parsed.v !== 1 || typeof parsed.sql !== 'string' || !fitsSqlLimit(parsed.sql)) return null;
     const pg = typeof parsed.pg === 'number' && Number.isInteger(parsed.pg) && parsed.pg >= 9 && parsed.pg <= 18 ? parsed.pg : 15;
     const size: TableSizeHint = ['small', 'medium', 'large', 'huge'].includes(parsed.size ?? '')
       ? (parsed.size as TableSizeHint)

@@ -2,6 +2,16 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { RULES } from '@locklint/engine';
 import { AppRoutes } from './App';
+import { FAQS } from './pages/DocsPage';
+import {
+  docsArticle,
+  docsFaqPage,
+  ruleBreadcrumb,
+  rulesItemList,
+  softwareApplication,
+  webSite,
+} from './lib/structuredData';
+import type { JsonLdNode } from './lib/structuredData';
 
 /**
  * Build-time prerender entry.
@@ -62,6 +72,19 @@ export const PRERENDER_ROUTES: PrerenderRoute[] = [
     description: rule.summary,
   })),
 ];
+
+/** JSON-LD for a SPA route; injected into the prerendered HTML by scripts/prerender.mjs. */
+export function jsonLdForRoute(path: string, site: string): JsonLdNode[] {
+  if (path === '/') return [softwareApplication(site), webSite(site)];
+  if (path === '/docs') return [docsArticle(site), docsFaqPage(FAQS)];
+  if (path === '/rules') return [rulesItemList(site)];
+  const match = /^\/rules\/([^/]+)$/.exec(path);
+  if (match) {
+    const breadcrumb = ruleBreadcrumb(site, match[1]!);
+    return breadcrumb ? [breadcrumb] : [];
+  }
+  return [];
+}
 
 export function renderRoute(path: string): string {
   const base = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');

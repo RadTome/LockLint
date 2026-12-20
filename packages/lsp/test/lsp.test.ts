@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_SQL_BYTES } from '@locklint/engine';
 import { encodeMessage, extractMessages, LockLintServer } from '../src/server.js';
 import type { JsonRpcMessage } from '../src/server.js';
 
@@ -56,6 +57,33 @@ describe('LSP server', () => {
     expect(params.diagnostics.find((d) => d.code === 'MS001')?.message).toContain('Fix:');
   });
 
+  it('reports an oversized document as a diagnostic instead of analyzing it', () => {
+    const server = new LockLintServer();
+    const oversized = `-- ${'x'.repeat(MAX_SQL_BYTES)}\nALTER TABLE users ADD COLUMN bio text;`;
+    const [notification] = open(server, 'file:///big.sql', oversized);
+    const params = notification?.params as {
+      diagnostics: Array<{ code: string; severity: number; message: string }>;
+    };
+    expect(params.diagnostics).toHaveLength(1);
+    expect(params.diagnostics[0]?.code).toBe('SQL_TOO_LARGE');
+    expect(params.diagnostics[0]?.severity).toBe(1);
+    expect(params.diagnostics[0]?.message).toContain(String(MAX_SQL_BYTES));
+
+    // No quick fixes are offered, and the server keeps answering requests.
+    const [actions] = server.handle({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'textDocument/codeAction',
+      params: {
+        textDocument: { uri: 'file:///big.sql' },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+      },
+    });
+    expect(actions?.result).toEqual([]);
+    const [shutdown] = server.handle({ jsonrpc: '2.0', id: 6, method: 'shutdown' });
+    expect(shutdown?.result).toBeNull();
+  });
+
   it('re-analyzes on change and clears on close', () => {
     const server = new LockLintServer();
     open(server, 'file:///m.sql', 'ALTER TABLE users ADD COLUMN bio text;');
@@ -109,8 +137,76 @@ describe('LSP server', () => {
     expect(ms001).toBeDefined();
     const edit = ms001?.edit.changes['file:///fix.sql']?.[0];
     expect(edit?.newText).toContain('ALTER TABLE users ADD COLUMN plan text;');
-    // End stays on line 0 (does not swallow the CRLF before line 1).
-    expect(edit?.range.end).toEqual({ line: 0, character: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;'.length });
+    // The edit covers only the statement text (not the semicolon or the CRLF).
+    expect(edit?.range.end).toEqual({ line: 0, character: 'ALTER TABLE users ADD COLUMN plan text NOT NULL'.length });
+  });
+
+  it('offers a quick fix covering only the offending statement when two share a line', () => {
+    const server = new LockLintServer();
+    const prefix = 'ALTER TABLE keep ADD COLUMN fine text; ';
+    const offending = 'ALTER TABLE users ADD COLUMN plan text NOT NULL';
+    open(server, 'file:///shared.sql', `${prefix}${offending};`);
+    const [response] = server.handle({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'textDocument/codeAction',
+      params: {
+        textDocument: { uri: 'file:///shared.sql' },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 10 } },
+        context: { diagnostics: [] },
+      },
+    });
+    const actions = response?.result as Array<{
+      title: string;
+      edit: {
+        changes: Record<
+          string,
+          Array<{
+            range: { start: { line: number; character: number }; end: { line: number; character: number } };
+            newText: string;
+          }>
+        >;
+      };
+    }>;
+    const ms001 = actions.find((action) => action.title.includes('MS001'));
+    const edit = ms001?.edit.changes['file:///shared.sql']?.[0];
+    expect(edit?.range.start).toEqual({ line: 0, character: prefix.length });
+    expect(edit?.range.end).toEqual({ line: 0, character: prefix.length + offending.length });
+    expect(edit?.newText).toContain('ALTER TABLE users ADD COLUMN plan text;');
+  });
+
+  it('targets the real statement when a preceding comment repeats it verbatim', () => {
+    const server = new LockLintServer();
+    const statement = 'CREATE INDEX i1 ON a (x)';
+    const sql = `-- ${statement}\n${statement};`;
+    open(server, 'file:///comment.sql', sql);
+    const [response] = server.handle({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'textDocument/codeAction',
+      params: {
+        textDocument: { uri: 'file:///comment.sql' },
+        range: { start: { line: 1, character: 0 }, end: { line: 1, character: statement.length } },
+        context: { diagnostics: [] },
+      },
+    });
+    const actions = response?.result as Array<{
+      title: string;
+      edit: {
+        changes: Record<
+          string,
+          Array<{
+            range: { start: { line: number; character: number }; end: { line: number; character: number } };
+            newText: string;
+          }>
+        >;
+      };
+    }>;
+    expect(actions.length).toBeGreaterThan(0);
+    const edit = actions[0]?.edit.changes['file:///comment.sql']?.[0];
+    expect(edit?.range.start).toEqual({ line: 1, character: 0 });
+    expect(edit?.range.end).toEqual({ line: 1, character: statement.length });
+    expect(edit?.newText).toContain('CONCURRENTLY');
   });
 
   it('ignores incomplete change notifications and answers protocol requests', () => {

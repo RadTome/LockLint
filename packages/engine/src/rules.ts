@@ -249,6 +249,13 @@ export function evaluateRules(context: RuleContext): Finding[] {
         break;
       }
       case 'maintenance': {
+        if (op.inTransaction && (op.details.vacuum || (op.details.refreshMatview && op.details.concurrently))) {
+          add(
+            'MS006',
+            op,
+            `${op.details.vacuum ? 'VACUUM' : 'REFRESH MATERIALIZED VIEW CONCURRENTLY'} cannot run inside a transaction block; the migration fails after doing partial work.`,
+          );
+        }
         if (op.details.vacuumFull || op.details.cluster) {
           add(
             'MS015',
