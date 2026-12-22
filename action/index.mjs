@@ -3197,8 +3197,6 @@ function matchPattern(path, pattern) {
 	const body = sourcePattern.includes("/") ? source : `(?:.*/)?${source}(?:/.*)?`;
 	return new RegExp(`^${body}$`).test(target);
 }
-// packages/cli/src/run.ts
-var CLI_VERSION = ENGINE_VERSION;
 /** Locale-independent ordering: compare strings by Unicode code point. */
 function compareCodePoints(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
@@ -3240,7 +3238,7 @@ function sqlSizeLimitError(label, sql) {
 	if (!exceedsSqlLimit(sql)) return null;
 	return `${label}: SQL is ${sqlByteLength(sql)} bytes, which exceeds the ${MAX_SQL_BYTES}-byte (${Math.round(MAX_SQL_BYTES / 1024)} KiB) limit. Split the migration into smaller files or statements.`;
 }
-`${CLI_VERSION}`;
+`${ENGINE_VERSION}`;
 var SEVERITIES = [
 	"critical",
 	"high",
