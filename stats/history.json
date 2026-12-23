@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "snapshots": [
+    {
+      "date": "2026-12-23",
+      "updatedAt": "2026-12-23T01:16:32.694Z",
+      "npm": {
+        "locklint": {
+          "published": true,
+          "lastWeek": 531,
+          "lastMonth": 531
+        },
+        "@locklint/engine": {
+          "published": true,
+          "lastWeek": 495,
+          "lastMonth": 495
+        },
+        "@locklint/lsp": {
+          "published": true,
+          "lastWeek": 450,
+          "lastMonth": 450
+        }
+      },
+      "github": {
+        "stars": 0,
+        "forks": 0,
+        "openIssues": 0,
+        "watchers": 0
+      },
+      "traffic": null
+    }
+  ]
+}

@@ -6,10 +6,14 @@
 [![CodeQL](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
 [![Postgres 9–18](https://img.shields.io/badge/postgres-9%E2%80%9318-336791.svg)](#)
+[![locklint weekly](https://img.shields.io/npm/dw/locklint?label=locklint%20/wk)](https://www.npmjs.com/package/locklint)
+[![@locklint/engine weekly](https://img.shields.io/npm/dw/@locklint/engine?label=engine%20/wk)](https://www.npmjs.com/package/@locklint/engine)
+[![@locklint/lsp weekly](https://img.shields.io/npm/dw/@locklint/lsp?label=lsp%20/wk)](https://www.npmjs.com/package/@locklint/lsp)
+[![GitHub stars](https://img.shields.io/github/stars/RadToMe/LockLint)](https://github.com/RadToMe/LockLint)
 
 ![LockLint](docs/banner.svg?v=2)
 
-**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Guides](https://radtome.github.io/LockLint/guides/)** · **[Docs](https://radtome.github.io/LockLint/docs)**
+**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Guides](https://radtome.github.io/LockLint/guides/)** · **[Docs](https://radtome.github.io/LockLint/docs)** · **[Stats](STATS.md)**
 
 LockLint is a free, open-source, lock-aware static analyzer for Postgres migrations. Paste SQL in the browser playground and get findings with lock modes, severity, a risk score, and safe multi-step rewrites. The same deterministic engine powers a CLI, a GitHub Action, and a TypeScript library.
 
