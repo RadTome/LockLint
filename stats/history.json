@@ -3,7 +3,7 @@
   "snapshots": [
     {
       "date": "2026-12-23",
-      "updatedAt": "2026-12-23T01:16:32.694Z",
+      "updatedAt": "2026-12-23T01:29:38.605Z",
       "npm": {
         "locklint": {
           "published": true,
@@ -27,7 +27,12 @@
         "openIssues": 0,
         "watchers": 0
       },
-      "traffic": null
+      "traffic": {
+        "views14d": 133,
+        "uniqueVisitors14d": 1,
+        "clones14d": 157,
+        "uniqueCloners14d": 54
+      }
     }
   ]
 }
