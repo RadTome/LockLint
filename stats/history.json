@@ -3,22 +3,22 @@
   "snapshots": [
     {
       "date": "2026-12-23",
-      "updatedAt": "2026-12-23T01:29:38.605Z",
+      "updatedAt": "2026-12-23T13:29:09.412Z",
       "npm": {
         "locklint": {
           "published": true,
-          "lastWeek": 531,
-          "lastMonth": 531
+          "lastWeek": 538,
+          "lastMonth": 538
         },
         "@locklint/engine": {
           "published": true,
-          "lastWeek": 495,
-          "lastMonth": 495
+          "lastWeek": 503,
+          "lastMonth": 503
         },
         "@locklint/lsp": {
           "published": true,
-          "lastWeek": 450,
-          "lastMonth": 450
+          "lastWeek": 456,
+          "lastMonth": 456
         }
       },
       "github": {
@@ -28,10 +28,10 @@
         "watchers": 0
       },
       "traffic": {
-        "views14d": 133,
+        "views14d": 164,
         "uniqueVisitors14d": 1,
-        "clones14d": 157,
-        "uniqueCloners14d": 54
+        "clones14d": 180,
+        "uniqueCloners14d": 57
       }
     }
   ]

@@ -8,9 +8,9 @@ _Last updated: 2026-12-23 (UTC) · Full historical JSON: [stats/history.json](st
 
 | Package | Last 7 Days | Last 30 Days |
 | :--- | ---: | ---: |
-| `locklint` | 531 | 531 |
-| `@locklint/engine` | 495 | 495 |
-| `@locklint/lsp` | 450 | 450 |
+| `locklint` | 538 | 538 |
+| `@locklint/engine` | 503 | 503 |
+| `@locklint/lsp` | 456 | 456 |
 
 ## GitHub Repository
 
@@ -25,11 +25,11 @@ _Last updated: 2026-12-23 (UTC) · Full historical JSON: [stats/history.json](st
 
 | Metric | Total | Unique |
 | :--- | ---: | ---: |
-| Views | 133 | 1 |
-| Clones | 157 | 54 |
+| Views | 164 | 1 |
+| Clones | 180 | 57 |
 
 ## Daily History (Latest 1 Snapshot)
 
 | Date (UTC) | `locklint` /wk | `engine` /wk | `lsp` /wk | Stars | Forks | Views (14d) | Clones (14d) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-23 | 531 | 495 | 450 | 0 | 0 | 133 | 157 |
+| 2026-12-23 | 538 | 503 | 456 | 0 | 0 | 164 | 180 |
