@@ -3,22 +3,22 @@
   "snapshots": [
     {
       "date": "2026-12-23",
-      "updatedAt": "2026-12-23T01:16:32.694Z",
+      "updatedAt": "2026-12-23T13:29:09.412Z",
       "npm": {
         "locklint": {
           "published": true,
-          "lastWeek": 531,
-          "lastMonth": 531
+          "lastWeek": 538,
+          "lastMonth": 538
         },
         "@locklint/engine": {
           "published": true,
-          "lastWeek": 495,
-          "lastMonth": 495
+          "lastWeek": 503,
+          "lastMonth": 503
         },
         "@locklint/lsp": {
           "published": true,
-          "lastWeek": 450,
-          "lastMonth": 450
+          "lastWeek": 456,
+          "lastMonth": 456
         }
       },
       "github": {
@@ -27,7 +27,78 @@
         "openIssues": 0,
         "watchers": 0
       },
-      "traffic": null
+      "traffic": {
+        "views14d": 164,
+        "uniqueVisitors14d": 1,
+        "clones14d": 180,
+        "uniqueCloners14d": 57
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "updatedAt": "2026-12-24T13:37:25.931Z",
+      "npm": {
+        "locklint": {
+          "published": true,
+          "lastWeek": 564,
+          "lastMonth": 564
+        },
+        "@locklint/engine": {
+          "published": true,
+          "lastWeek": 531,
+          "lastMonth": 531
+        },
+        "@locklint/lsp": {
+          "published": true,
+          "lastWeek": 484,
+          "lastMonth": 484
+        }
+      },
+      "github": {
+        "stars": 0,
+        "forks": 0,
+        "openIssues": 0,
+        "watchers": 0
+      },
+      "traffic": {
+        "views14d": 164,
+        "uniqueVisitors14d": 1,
+        "clones14d": 180,
+        "uniqueCloners14d": 57
+      }
+    },
+    {
+      "date": "2026-12-25",
+      "updatedAt": "2026-12-25T13:27:34.091Z",
+      "npm": {
+        "locklint": {
+          "published": true,
+          "lastWeek": 567,
+          "lastMonth": 567
+        },
+        "@locklint/engine": {
+          "published": true,
+          "lastWeek": 537,
+          "lastMonth": 537
+        },
+        "@locklint/lsp": {
+          "published": true,
+          "lastWeek": 490,
+          "lastMonth": 490
+        }
+      },
+      "github": {
+        "stars": 0,
+        "forks": 0,
+        "openIssues": 0,
+        "watchers": 0
+      },
+      "traffic": {
+        "views14d": 190,
+        "uniqueVisitors14d": 1,
+        "clones14d": 214,
+        "uniqueCloners14d": 70
+      }
     }
   ]
 }

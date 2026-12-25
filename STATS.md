@@ -1,16 +1,16 @@
 # LockLint Stats
 
-Public download and repository metrics for [RadToMe/LockLint](https://github.com/RadToMe/LockLint).
+Public download and repository metrics for [RadTome/LockLint](https://github.com/RadTome/LockLint).
 
-_Last updated: 2026-12-23 (UTC) · Full historical JSON: [stats/history.json](stats/history.json)_
+_Last updated: 2026-12-25 (UTC) · Full historical JSON: [stats/history.json](stats/history.json)_
 
 ## npm Downloads
 
 | Package | Last 7 Days | Last 30 Days |
 | :--- | ---: | ---: |
-| `locklint` | 531 | 531 |
-| `@locklint/engine` | 495 | 495 |
-| `@locklint/lsp` | 450 | 450 |
+| `locklint` | 567 | 567 |
+| `@locklint/engine` | 537 | 537 |
+| `@locklint/lsp` | 490 | 490 |
 
 ## GitHub Repository
 
@@ -23,10 +23,15 @@ _Last updated: 2026-12-23 (UTC) · Full historical JSON: [stats/history.json](st
 
 ## GitHub Traffic (14-Day Rolling Window)
 
-_Not configured. Create a GitHub App with **Administration: Read** installed on this repository and add `STATS_APP_ID` and `STATS_APP_PRIVATE_KEY` as repository secrets to include 14-day view and clone metrics._
+| Metric | Total | Unique |
+| :--- | ---: | ---: |
+| Views | 190 | 1 |
+| Clones | 214 | 70 |
 
-## Daily History (Latest 1 Snapshot)
+## Daily History (Latest 3 Snapshots)
 
 | Date (UTC) | `locklint` /wk | `engine` /wk | `lsp` /wk | Stars | Forks | Views (14d) | Clones (14d) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-23 | 531 | 495 | 450 | 0 | 0 | — | — |
+| 2026-12-25 | 567 | 537 | 490 | 0 | 0 | 190 | 214 |
+| 2026-12-24 | 564 | 531 | 484 | 0 | 0 | 164 | 180 |
+| 2026-12-23 | 538 | 503 | 456 | 0 | 0 | 164 | 180 |
