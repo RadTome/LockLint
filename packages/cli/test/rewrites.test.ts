@@ -75,4 +75,11 @@ describe('applyRewrites', () => {
     expect(fixed.sql.startsWith(`${comment}\n`)).toBe(true);
     expect(fixed.sql.slice(comment.length + 1)).toContain('CREATE INDEX CONCURRENTLY i1 ON a (x);');
   });
+
+  it('strips repeated trailing semicolons in generated rewrites without backtracking', () => {
+    const sql = `CREATE INDEX i1 ON a (x)${';'.repeat(5000)}   `;
+    const finding = analyzeSql(sql).findings.find((f) => f.ruleId === 'MS005');
+    expect(finding?.rewrite).toContain('CREATE INDEX CONCURRENTLY i1 ON a (x);');
+    expect(finding?.rewrite).not.toContain(';;');
+  });
 });

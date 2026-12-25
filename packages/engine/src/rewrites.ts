@@ -63,7 +63,10 @@ function withoutDefault(definition: string): string {
 
 /** Drop trailing statement terminators so a template can append exactly one. */
 function trimSemicolon(text: string): string {
-  return text.trim().replace(/;+\s*$/, '').trim();
+  const trimmed = text.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed[end - 1] === ';') end--;
+  return trimmed.slice(0, end).trim();
 }
 
 function withSemicolon(sql: string): string {
