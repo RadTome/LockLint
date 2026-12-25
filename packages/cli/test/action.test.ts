@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_SQL_BYTES } from '@locklint/engine';
 import {
+  COMMENT_FOOTER,
   COMMENT_MARKER,
   formatGithubOutputs,
   getInput,
@@ -190,6 +191,7 @@ describe('GitHub Action runner', () => {
     const posted = JSON.parse(calls[1]!.body!) as { body: string };
     expect(posted.body).toContain(COMMENT_MARKER);
     expect(posted.body).toContain('MS001');
+    expect(posted.body).toContain(COMMENT_FOOTER);
   });
 
   it('updates existing sticky PR comment across pagination and supports pull_request_target', async () => {

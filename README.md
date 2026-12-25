@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-LockLint-c8f56a?logo=github)](https://github.com/marketplace/actions/locklint-postgres-migration-safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
 [![Postgres 9–18](https://img.shields.io/badge/postgres-9%E2%80%9318-336791.svg)](#)
 [![locklint weekly](https://img.shields.io/npm/dw/locklint?label=locklint%20/wk)](https://www.npmjs.com/package/locklint)
@@ -13,16 +14,16 @@
 
 ![LockLint](docs/banner.svg?v=2)
 
-**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Guides](https://radtome.github.io/LockLint/guides/)** · **[Docs](https://radtome.github.io/LockLint/docs)** · **[Stats](STATS.md)**
+**[Try the playground](https://radtome.github.io/LockLint/analyzer)** · **[GitHub Marketplace](https://github.com/marketplace/actions/locklint-postgres-migration-safety)** · **[Browse the rules](https://radtome.github.io/LockLint/rules)** · **[Guides](https://radtome.github.io/LockLint/guides/)** · **[Docs](https://radtome.github.io/LockLint/docs)** · **[Stats](STATS.md)**
 
-LockLint is a free, open-source, lock-aware static analyzer for Postgres migrations. Paste SQL in the browser playground and get findings with lock modes, severity, a risk score, and safe multi-step rewrites. The same deterministic engine powers a CLI, a GitHub Action, and a TypeScript library.
+LockLint is a free, open-source, lock-aware static analyzer for Postgres migrations. Paste SQL in the browser playground and get findings with lock modes, severity, a risk score, and safe multi-step rewrites. The same deterministic engine powers a CLI, a GitHub Action, a Language Server (LSP), and a TypeScript library.
 
 No database connection. No account. Your SQL never leaves your machine.
 
 ```console
 $ locklint check db/migrate/042_add_plan.sql
 
-LockLint 1.0.0  ·  score 45/100 (D)  ·  high risk
+LockLint 1.0.3  ·  score 45/100 (D)  ·  high risk
 2 statements · 3 findings (1 critical, 1 high, 1 medium, 0 low)
 Policy: FAIL (MS001, MS005)
 
@@ -39,6 +40,72 @@ HIGH     MS005  line 2 · orders
 ```
 
 Abridged output: every finding also includes the full generated rewrite when one exists.
+
+## GitHub Action quickstart
+
+Add LockLint to pull requests in under a minute. The Action runs directly on GitHub's `node24` runtime with zero runtime dependencies (sub-second startup on Linux, macOS, and Windows).
+
+![LockLint GitHub PR comment preview](docs/pr-comment-preview.svg)
+
+```yaml
+- uses: RadToMe/LockLint@v1
+  with:
+    changed-from: auto   # lint only .sql migrations changed in this PR
+    comment: true        # post/update a sticky PR comment with safe SQL rewrites
+```
+
+> **Roll out non-blocking first:** add `fail-on: never` with `comment: true` for your first couple of weeks so reviewers see lock warnings and safe rewrites on real PRs before you turn the gate on.
+
+### Framework path presets
+
+Set `path:` to match your migration tool (when omitted with `changed-from: auto`, LockLint checks all changed `.sql` files):
+
+| Framework / Tool | `path:` glob |
+| --- | --- |
+| Prisma | `prisma/migrations/**/*.sql` |
+| Drizzle | `drizzle/**/*.sql` |
+| Supabase | `supabase/migrations/**/*.sql` |
+| Rails / Flyway / Liquibase / golang-migrate / goose | `db/migrate/**/*.sql`, `db/migration/**/*.sql`, `migrations/**/*.sql` |
+
+### Full workflow with SARIF & Code Scanning
+
+```yaml
+name: Migration safety
+on:
+  pull_request:
+    paths: ['**/*.sql']
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  locklint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: RadToMe/LockLint@v1
+        with:
+          path: 'db/migrate/**/*.sql'
+          changed-from: auto                # check only migrations changed in this PR
+          fail-on: high
+          format: sarif
+          output: locklint.sarif
+          comment: true                     # post/update the Markdown report on the PR
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: locklint.sarif
+```
+
+The moving `@v1` tag always tracks the latest `v1.x.y` release. For strict immutable pinning, use an exact tag (such as `RadToMe/LockLint@v1.0.3`) or a full 40-character commit SHA. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
+
+The Action appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
+
+> **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. LockLint warns gracefully instead of crashing on HTTP 403; use a separate `pull_request_target` workflow if you want PR comments on fork PRs.
 
 ## Why
 
@@ -72,33 +139,27 @@ The short version: LockLint is the one that hands you the fixed migration, not j
 
 | Channel | Status |
 | --- | --- |
-| [Browser playground](https://radtome.github.io/LockLint/analyzer) | Works: the analyzer runs entirely in your browser. |
-| [GitHub Action](#github-action) | Works: pin a full commit SHA until `v1` is re-tagged. |
-| Docker | Works: build the image from this repository. |
-| From source | Works: `npm install`, then build the engine and CLI. |
-| npm / npx | Pending the first npm release: `locklint`, `@locklint/engine` and `@locklint/lsp` are not published yet. |
+| [Browser playground](https://radtome.github.io/LockLint/analyzer) | Live — runs entirely in your browser, nothing uploaded. |
+| [GitHub Action](#github-action-quickstart) | Live on [GitHub Marketplace](https://github.com/marketplace/actions/locklint-postgres-migration-safety) (`RadToMe/LockLint@v1`). |
+| [CLI (npm / npx)](#cli) | Live — `npx locklint check db/migrate` or `npm install -g locklint`. |
+| [Engine library](#engine-as-a-library) | Live — `npm install @locklint/engine`. |
+| [Editor LSP](#editor-integration-lsp) | Live — `npm install -g @locklint/lsp` (plus VS Code extension in `editors/vscode`). |
+| [Docker & pre-commit](#docker-and-pre-commit) | Live — build the image from this repo or use `.pre-commit-hooks.yaml`. |
 
 ### Browser playground
 
-Open the analyzer, paste a migration, and read the report. It runs entirely in your browser. `npm run dev` serves it locally.
+Open the [analyzer](https://radtome.github.io/LockLint/analyzer), paste a migration, and read the report. It runs entirely in your browser and generates a copy-paste GitHub Action snippet matched to your Postgres version, table size, and fail threshold.
 
-### CLI (from source)
+### CLI
 
-The `locklint` npm package is pending the first release. From a checkout:
-
-```bash
-npm install
-npm run build:engine && npm run build:cli
-node packages/cli/dist/cli.js check migration.sql
-```
-
-After the first npm release:
+Run it directly with `npx` or install globally:
 
 ```bash
 npx locklint check db/migrate/042_add_plan.sql
+npm install -g locklint
 ```
 
-Options (run the `locklint` binary after a build or a global install):
+Common options:
 
 ```bash
 locklint check db/migrate                          # every .sql file in a directory
@@ -123,19 +184,17 @@ Exit codes: `0` passed, `1` policy failure, `2` usage or IO error.
 
 ### Docker and pre-commit
 
-Docker works today:
-
 ```bash
 docker build -t locklint .
 docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate
 ```
 
-With [pre-commit](https://pre-commit.com), the hook installs the `locklint` npm package, so it works after the first npm release:
+With [pre-commit](https://pre-commit.com):
 
 ```yaml
 repos:
   - repo: https://github.com/RadToMe/LockLint
-    rev: v1.0.0   # the latest vX.Y.Z release tag
+    rev: v1.0.3   # the latest vX.Y.Z release tag
     hooks:
       - id: locklint
 ```
@@ -181,55 +240,11 @@ ALTER TABLE users ADD COLUMN plan text NOT NULL;
 -- locklint:ignore-file all
 ```
 
-### GitHub Action
-
-```yaml
-name: Migration safety
-on:
-  pull_request:
-    paths: ["db/**/*.sql"]
-
-permissions:
-  contents: read
-  security-events: write
-  pull-requests: write
-
-jobs:
-  locklint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: RadToMe/LockLint@872d4d0b6462148f70360033d7cf26fb4f947239
-        with:
-          path: "db/migrate/**/*.sql"
-          changed-from: auto                # check only migrations changed in this PR
-          fail-on: high
-          format: sarif
-          output: locklint.sarif
-          comment: true                     # post/update the Markdown report on the PR
-      - uses: github/codeql-action/upload-sarif@v4
-        if: always()
-        with:
-          sarif_file: locklint.sarif
-```
-
-The Action lives at the repository root, so any repository can consume it. Pin a full commit SHA until `v1` is re-tagged:
-
-```yaml
-- uses: RadToMe/LockLint@872d4d0b6462148f70360033d7cf26fb4f947239
-```
-
-Releases use semver tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) triggers on `v*.*.*` (for example `v1.0.0`), so pin `@v1.0.0` once a release exists. The existing `v1` tag points at an older composite action and is not the current code. A Marketplace listing is optional and needs a published release. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
-
-The Action runs directly on GitHub's built-in `node24` runtime with zero runtime dependencies (sub-second startup, works on Linux, macOS, and Windows), appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
-
-> **Fork pull requests:** tokens for PRs from forks are read-only, so the SARIF upload and PR comment steps cannot write there. LockLint warns gracefully instead of crashing on HTTP 403; use a separate `pull_request_target` workflow if you want PR comments on fork PRs.
-
 ### Engine as a library
 
-After the first npm release you can import `@locklint/engine`; until then import it from `packages/engine` in this repository.
+```bash
+npm install @locklint/engine
+```
 
 ```ts
 import { analyzeSql } from '@locklint/engine';
@@ -243,10 +258,10 @@ console.log(report.summary.score, report.findings);
 `locklint-lsp` is a dependency-free Language Server: open a migration in Helix, Neovim, VS Code or any LSP client and get the same diagnostics while you type, plus quick fixes that apply the safe rewrite.
 
 ```bash
-npm install -g @locklint/lsp   # exposes locklint-lsp, after the first npm release
+npm install -g @locklint/lsp   # exposes locklint-lsp
 ```
 
-Until then, build it from this repository with `npm run build:lsp`. See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`editors/vscode`](editors/vscode) for the VS Code extension.
+See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`editors/vscode`](editors/vscode) for the VS Code extension.
 
 ## Rules
 
@@ -264,7 +279,7 @@ Until then, build it from this repository with `npm run build:lsp`. See [`packag
 | `action.yml` | Zero-dependency Node 24 GitHub Action (SARIF, annotations, job summary, PR comments) |
 | `scripts/generate-seo.mjs` | Generates the static guides, sitemap, robots, llms.txt/llms-full.txt and rules.json |
 | `scripts/e2e-smoke.mjs` | Serves the production build and verifies the deployment artifacts |
-| `docs/` | README banner and the launch kit |
+| `docs/` | README banner, PR preview graphic, and the launch kit |
 
 ## Development
 
@@ -274,10 +289,17 @@ npm run dev        # playground at http://localhost:5173
 npm test           # engine, CLI, LSP and web tests
 npm run test:coverage  # the same, with the coverage gate enforced
 npm run typecheck  # all workspaces
-npm run build      # engine → SEO → web → CLI
+npm run build      # engine → SEO → web → prerender → CLI → LSP → action
 npm run e2e        # checks the served production build
 npm run sbom       # CycloneDX SBOM of the dependency tree
 npm run verify     # all of the above in order
+```
+
+To run the CLI from a source checkout:
+
+```bash
+npm run build:engine && npm run build:cli
+node packages/cli/dist/cli.js check migration.sql
 ```
 
 Requires Node 20+.

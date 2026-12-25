@@ -27,6 +27,8 @@ import {
 import type { FileReport, Format, ProjectConfig } from './run.js';
 
 export const COMMENT_MARKER = '<!-- locklint-report -->';
+export const COMMENT_FOOTER =
+  '\n\n---\n_Checked by [LockLint](https://github.com/RadToMe/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_';
 const DEFAULT_PATH = 'db/migrate/**/*.sql';
 const MAX_COMMENT_CHARS = 60_000;
 const MAX_SUMMARY_CHARS = 900_000;
@@ -704,8 +706,11 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
   }
 
   if (comment) {
-    const commentBody = truncateMarkdown(`${COMMENT_MARKER}\n${markdownReport}`, MAX_COMMENT_CHARS);
-    await safeUpsertComment(commentBody, false);
+    const truncatedBody = truncateMarkdown(
+      `${COMMENT_MARKER}\n${markdownReport}`,
+      MAX_COMMENT_CHARS - COMMENT_FOOTER.length,
+    );
+    await safeUpsertComment(`${truncatedBody}${COMMENT_FOOTER}`, false);
   }
 
   const outputs = {

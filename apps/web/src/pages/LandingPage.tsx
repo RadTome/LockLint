@@ -286,8 +286,8 @@ export function LandingPage() {
           <div className="mx-auto mt-8 grid max-w-2xl gap-3 text-left sm:grid-cols-3">
             {[
               ['Browser playground', 'No install: the whole engine runs in your tab.'],
-              ['GitHub Action', 'Pin a full commit SHA in any workflow.'],
-              ['Docker or source', 'Build the image, or npm install and npm run build.'],
+              ['GitHub Action', 'Drop uses: RadToMe/LockLint@v1 into any workflow.'],
+              ['CLI & npm', 'Run npx locklint check db/migrate anywhere, or use Docker.'],
             ].map(([title, body]) => (
               <div key={title} className="card p-4">
                 <p className="font-mono text-xs font-bold text-accent">{title}</p>
@@ -296,10 +296,10 @@ export function LandingPage() {
             ))}
           </div>
           <pre className="mx-auto mt-6 max-w-md overflow-x-auto rounded-xl border border-line bg-canvas px-4 py-3 text-left font-mono text-xs text-fg/90">
-            <span className="text-faint">$ </span>node packages/cli/dist/cli.js check db/migrate
+            <span className="text-faint">$ </span>npx locklint check db/migrate
           </pre>
           <p className="mx-auto mt-2 max-w-md text-left text-[11px] text-faint">
-            From a source checkout. The npm package is pending the first release.
+            Works locally or in any CI pipeline with Node 20+.
           </p>
         </div>
       </section>

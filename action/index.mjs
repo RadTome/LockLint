@@ -2855,7 +2855,7 @@ function countSeverities(findings) {
 	return counts;
 }
 // packages/engine/src/analyze.ts
-var ENGINE_VERSION = "1.0.2";
+var ENGINE_VERSION = "1.0.3";
 /** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 var MAX_SQL_BYTES = 102400;
 /** Length of `sql` in UTF-8 bytes (the unit MAX_SQL_BYTES uses). */
@@ -3740,8 +3740,8 @@ function formatReports(results, format, fix) {
 }
 // packages/cli/src/action.ts
 var COMMENT_MARKER = "<!-- locklint-report -->";
+var COMMENT_FOOTER = "\n\n---\n_Checked by [LockLint](https://github.com/RadToMe/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_";
 var DEFAULT_PATH = "db/migrate/**/*.sql";
-var MAX_COMMENT_CHARS = 6e4;
 var MAX_SUMMARY_CHARS = 9e5;
 function escapeCommandData(value) {
 	return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
@@ -4227,7 +4227,7 @@ async function runAction(io = {}) {
 	} catch (error) {
 		return failUsage(`Could not write job summary: ${error.message}`);
 	}
-	if (comment) await safeUpsertComment(truncateMarkdown(`${COMMENT_MARKER}\n${markdownReport}`, MAX_COMMENT_CHARS), false);
+	if (comment) await safeUpsertComment(`${truncateMarkdown(`${COMMENT_MARKER}\n${markdownReport}`, 59822)}${COMMENT_FOOTER}`, false);
 	const outputs = {
 		"exit-code": String(exitCode),
 		report: writtenReport,

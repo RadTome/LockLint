@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-25
+
+### Added
+- PR comment attribution footer (`Checked by LockLint · Playground · Rules`) in the GitHub Action.
+- Playground → GitHub Action copyable workflow generator with framework presets (`SQL / Rails`, `Prisma`, `Drizzle`, `Supabase`) synced to your Postgres version, table size, and fail threshold.
+- Drizzle and Supabase Postgres migration safety SEO guides.
+- PR comment preview SVG (`docs/pr-comment-preview.svg`) for the README and Marketplace listing.
+- Automated stats tracking workflow and reporting (`STATS.md`).
+- Automated moving major-tag (`v1`) updates in `.github/workflows/release.yml` for stable `v*.*.*` releases.
+
+### Changed
+- Overhauled `README.md`, `DocsPage`, `LandingPage`, CI examples, and the VS Code extension README for live npm packages (`locklint`, `@locklint/engine`, `@locklint/lsp`) and `RadToMe/LockLint@v1`.
+
+### Fixed
+- CLI version reporting now references `ENGINE_VERSION` directly.
+
+## [1.0.2] - 2026-12-20
+
 ### Added
 - Coverage-gated test suite (v8 provider with enforced thresholds), seeded fuzz/robustness tests for the engine, and unit tests for baselines, the lock model, prerendering and web components.
 - Custom rule plugins (`--plugin`, `plugins` config key) with failure isolation, and LSP quick fixes that apply safe rewrites.

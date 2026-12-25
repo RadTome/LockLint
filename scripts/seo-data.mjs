@@ -1019,9 +1019,9 @@ ALTER TABLE events VALIDATE CONSTRAINT events_user_fk;`,
   {
     slug: 'github-action-postgres-migration',
     title: 'GitHub Action for Postgres migration safety',
-    description: 'A complete GitHub Actions recipe to lint every Postgres migration, upload SARIF to code scanning, and fail the PR on high-risk DDL.',
+    description: 'A complete GitHub Actions recipe using RadToMe/LockLint@v1 to lint changed Postgres migrations, post PR comments with safe rewrites, and upload SARIF.',
     intro:
-      'A pull request is the right place to catch a dangerous migration: cheap to fix, before the lock is real. This recipe runs the LockLint CLI over every SQL file, emits SARIF, uploads it to GitHub code scanning, and preserves a failing exit code.',
+      'A pull request is the right place to catch a dangerous migration: cheap to fix, before the lock is real. The zero-dependency RadToMe/LockLint@v1 GitHub Action runs directly on node24, checks only changed SQL migrations, posts a sticky PR comment with safe rewrites, and uploads SARIF to GitHub Code Scanning.',
     ruleIds: ['MS001', 'MS005', 'MS006', 'MS019'],
     badSql: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;',
     goodSql: `ALTER TABLE users ADD COLUMN plan text;
@@ -1029,26 +1029,116 @@ ALTER TABLE users ADD CONSTRAINT users_plan_nn CHECK (plan IS NOT NULL) NOT VALI
 ALTER TABLE users VALIDATE CONSTRAINT users_plan_nn;
 ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`,
     whatHappens:
-      'Without a gate, the migration merges and runs later, often in a deploy window with no reviewer looking at locks. With SARIF, findings appear as code scanning annotations on the PR diff.',
+      'Without a PR gate, the migration merges and runs later, often in a deploy window with no reviewer looking at locks. With RadToMe/LockLint@v1, findings appear inline as PR annotations, in a sticky PR comment with the generated safe rewrite, and in GitHub Code Scanning via SARIF.',
     checklist: [
-      'Trigger on pull requests that touch migration paths.',
-      'Build the engine before the CLI.',
-      'Loop over files but preserve the worst exit code.',
-      'Upload SARIF even when the check fails (if: always()).',
-      'Require the job in branch protection.',
+      'Add uses: RadToMe/LockLint@v1 with changed-from: auto and comment: true.',
+      'Start non-blocking with fail-on: never for two weeks, then switch to fail-on: high.',
+      'Set path: to your framework glob (for example prisma/migrations/**/*.sql, drizzle/**/*.sql, or supabase/migrations/**/*.sql).',
+      'Upload the SARIF file with if: always() so findings still land when policy fails.',
+      'Require the check in branch protection once the team is calibrated.',
     ],
     faqs: [
       {
         q: 'Do I need an API key for the Action?',
-        a: 'No. The Action and CLI run the engine locally in the runner; there is no hosted service and no key.',
+        a: 'No. The Action runs the LockLint engine directly on GitHub’s node24 runtime with zero external dependencies and no hosted service.',
       },
       {
-        q: 'Why does my loop exit 0 after failures?',
-        a: 'The last command in the loop wins. Capture a status variable and exit with it, as in the docs example.',
+        q: 'Can I roll out LockLint without breaking PRs right away?',
+        a: 'Yes. Set fail-on: never with comment: true so engineers see lock warnings and safe rewrites on pull requests before you enforce the gate.',
       },
       {
-        q: 'Can I annotate only changed migrations?',
-        a: 'Yes, filter files with git diff --name-only against the base branch before looping.',
+        q: 'Can I check only changed migrations in each pull request?',
+        a: 'Yes. Set changed-from: auto (with fetch-depth: 0 on actions/checkout) and LockLint diffs against the PR base automatically.',
+      },
+    ],
+  },
+  {
+    slug: 'drizzle-postgres-migration-lock',
+    title: 'Drizzle Kit migrations that lock Postgres (and how to catch them in CI)',
+    description: 'Review Drizzle Kit SQL migrations for ACCESS EXCLUSIVE locks, non-concurrent index builds, and table rewrites before they deploy to Postgres.',
+    intro:
+      'Drizzle Kit generates plain SQL files inside drizzle/**/*.sql. Because those files are ordinary SQL, you can lint every generated migration in pull requests with LockLint before Drizzle pushes it to production.',
+    ruleIds: ['MS001', 'MS005', 'MS006', 'MS019', 'MS020'],
+    badSql: `-- drizzle/0004_add_plan.sql
+ALTER TABLE "users" ADD COLUMN "plan" text NOT NULL;
+CREATE INDEX "users_plan_idx" ON "users" ("plan");`,
+    goodSql: `SET lock_timeout = '5s';
+ALTER TABLE "users" ADD COLUMN "plan" text;
+-- backfill existing rows in batches
+ALTER TABLE "users" ADD CONSTRAINT "users_plan_nn"
+  CHECK ("plan" IS NOT NULL) NOT VALID;
+ALTER TABLE "users" VALIDATE CONSTRAINT "users_plan_nn";
+ALTER TABLE "users" ALTER COLUMN "plan" SET NOT NULL;
+ALTER TABLE "users" DROP CONSTRAINT "users_plan_nn";
+
+-- separate non-transactional migration:
+CREATE INDEX CONCURRENTLY "users_plan_idx" ON "users" ("plan");`,
+    whatHappens:
+      'Adding a NOT NULL column without a default verifies every row under ACCESS EXCLUSIVE, blocking reads and writes. A regular CREATE INDEX holds a SHARE lock that blocks writes for the entire build. Adding a lock_timeout and splitting concurrent indexes avoids cascading queue timeouts.',
+    checklist: [
+      'Commit generated drizzle/**/*.sql files and review them like application code.',
+      'Add RadToMe/LockLint@v1 with path: drizzle/**/*.sql and changed-from: auto.',
+      'Split CREATE INDEX CONCURRENTLY into a migration that runs outside a transaction block.',
+      'Use SET lock_timeout before ALTER TABLE statements on high-traffic tables.',
+    ],
+    faqs: [
+      {
+        q: 'Which path glob should I use for Drizzle in GitHub Actions?',
+        a: 'Use path: drizzle/**/*.sql (or your custom drizzle.config out directory) with changed-from: auto to check only new migrations on each PR.',
+      },
+      {
+        q: 'Does LockLint work with drizzle-kit push?',
+        a: 'No. LockLint analyzes generated SQL migration files. Prefer drizzle-kit generate so you can inspect and gate SQL changes before production.',
+      },
+      {
+        q: 'Can I preview a Drizzle migration locally before pushing?',
+        a: 'Yes. Run npx locklint check drizzle/ or paste the generated SQL directly into the LockLint browser playground.',
+      },
+    ],
+  },
+  {
+    slug: 'supabase-postgres-migration-lock',
+    title: 'Supabase Postgres migrations: catching locking DDL before deploy',
+    description: 'Catch ACCESS EXCLUSIVE locks, blocking index builds, and unsafe constraints in supabase/migrations/**/*.sql with LockLint and GitHub Actions.',
+    intro:
+      'Supabase CLI stores timestamped SQL migrations under supabase/migrations/**/*.sql. Running LockLint on those files in CI catches locking DDL, missing lock timeouts, and blocking foreign keys before a Supabase deploy hits your production database.',
+    ruleIds: ['MS001', 'MS005', 'MS007', 'MS019', 'MS020'],
+    badSql: `-- supabase/migrations/20261225090000_add_org_fk.sql
+ALTER TABLE "public"."projects" ADD COLUMN "org_id" uuid NOT NULL;
+ALTER TABLE "public"."projects"
+  ADD CONSTRAINT "projects_org_id_fkey"
+  FOREIGN KEY ("org_id") REFERENCES "public"."orgs" ("id");
+CREATE INDEX "projects_org_id_idx" ON "public"."projects" ("org_id");`,
+    goodSql: `SET lock_timeout = '5s';
+ALTER TABLE "public"."projects" ADD COLUMN "org_id" uuid;
+-- backfill org_id in batches
+ALTER TABLE "public"."projects"
+  ADD CONSTRAINT "projects_org_id_fkey"
+  FOREIGN KEY ("org_id") REFERENCES "public"."orgs" ("id") NOT VALID;
+ALTER TABLE "public"."projects" VALIDATE CONSTRAINT "projects_org_id_fkey";
+
+-- separate non-transactional migration:
+CREATE INDEX CONCURRENTLY "projects_org_id_idx" ON "public"."projects" ("org_id");`,
+    whatHappens:
+      'An immediate foreign key takes a lock on both the referencing and referenced tables while checking every row. Combined with a NOT NULL column and a non-concurrent index build, Supabase API traffic can stall behind the migration lock queue.',
+    checklist: [
+      'Add RadToMe/LockLint@v1 with path: supabase/migrations/**/*.sql and changed-from: auto.',
+      'Add foreign keys with NOT VALID first, then run VALIDATE CONSTRAINT.',
+      'Keep CREATE INDEX CONCURRENTLY outside a transaction block.',
+      'Set lock_timeout so a blocked migration aborts cleanly instead of piling up API requests.',
+    ],
+    faqs: [
+      {
+        q: 'Which path glob should I use for Supabase migrations?',
+        a: 'Use path: supabase/migrations/**/*.sql with changed-from: auto in GitHub Actions, or run npx locklint check supabase/migrations locally.',
+      },
+      {
+        q: 'Does LockLint connect to my Supabase project?',
+        a: 'Never. LockLint is pure static analysis over your SQL files; it does not need your database URL, anon key, or service role key.',
+      },
+      {
+        q: 'Will LockLint catch locking DDL inside supabase db diff output?',
+        a: 'Yes. Save the diff into supabase/migrations/*.sql and LockLint analyzes every statement with lock modes and safe multi-step rewrites.',
       },
     ],
   },

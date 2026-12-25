@@ -6,13 +6,20 @@ Postgres people already are.
 
 ## Before you post
 
-- [ ] Replace placeholders: `REPO_URL`/`SITE_URL` (`apps/web/src/lib/site.ts`), badges and repo links (`README.md`), `repository` in every `package.json`, and the `$id` in `locklint.schema.json`.
-- [ ] Confirm the public GitHub description and topics: `postgres`, `postgresql`, `migration`, `database`, `devops`, `ci`, `linter`, `ddl`, `typescript`.
-- [ ] Enable Pages (Source: GitHub Actions) and let `deploy.yml` publish the playground.
-- [ ] Publish the packages: `@locklint/engine` (needs the npm scope), `locklint` (CLI) and `@locklint/lsp`. Set the `NPM_TOKEN` secret. Re-add the npm badge to the README afterwards, and only then flip the npm/npx instructions from "pending" to current.
-- [ ] Tag a semver release so `release.yml` runs: `git tag v1.0.0 && git push origin v1.0.0`, then review the GitHub release. Re-tag `v1` at the same commit only if you want a moving major alias. Tick "Publish this Action to the GitHub Marketplace" (unique name required).
-- [ ] Sanity-check the demo on a phone-sized viewport and the README rendering.
-- [ ] Set the GitHub social preview image (Settings → General → Social preview) to `apps/web/public/og.png` (1200×630). The OG/Twitter meta tags already point at `${SITE_URL}/og.png`; the editable source artwork is `docs/og-card.svg`.
+- [ ] Set the GitHub "About" (repo page → gear icon):
+  - Description: `Catch dangerous Postgres migrations before they lock production. Lock-aware SQL linter with safe rewrites, SARIF, and a browser playground.`
+  - Website: `https://radtome.github.io/LockLint/`
+  - Topics (20): `postgresql`, `postgres`, `database-migrations`, `migration`, `linter`, `static-analysis`, `sql`, `ddl`, `github-actions`, `ci`, `cli`, `typescript`, `developer-tools`, `devops`, `database`, `sarif`, `lsp`, `vscode-extension`, `code-quality`, `schema-migrations`
+  - With `gh`:
+    ```bash
+    gh repo edit RadToMe/LockLint --homepage "https://radtome.github.io/LockLint/" --description "Catch dangerous Postgres migrations before they lock production. Lock-aware SQL linter with safe rewrites, SARIF, and a browser playground."
+    gh repo edit RadToMe/LockLint --add-topic postgresql --add-topic postgres --add-topic database-migrations --add-topic migration --add-topic linter --add-topic static-analysis --add-topic sql --add-topic ddl --add-topic github-actions --add-topic ci --add-topic cli --add-topic typescript --add-topic developer-tools --add-topic devops --add-topic database --add-topic sarif --add-topic lsp --add-topic vscode-extension --add-topic code-quality --add-topic schema-migrations
+    ```
+- [ ] Enable Discussions (Settings → General → Features → Discussions) so "false positive / rule request" has a home.
+- [ ] Confirm Pages is publishing from GitHub Actions and the playground loads on mobile.
+- [ ] Packages are live on npm (`locklint`, `@locklint/engine`, `@locklint/lsp`). For the next release: bump versions, then `git tag vX.Y.Z && git push origin vX.Y.Z` (`release.yml` publishes on `v*.*.*` and verifies tag == package version). Keep `v1` pointed at the latest release commit if you want a moving Action alias.
+- [ ] In the GitHub Release, tick "Publish this Action to the GitHub Marketplace" (unique name required).
+- [ ] Upload the social preview image (Settings → General → Social preview) as `apps/web/public/og.png` (1200×630). The OG/Twitter meta tags already point at `${SITE_URL}/og.png`; editable source: `docs/og-card.svg`.
 
 ## Show HN
 
@@ -88,7 +95,7 @@ self-promotion rules first; comment in the subreddit before posting.
 4/ Ways to use it:
    - browser playground (nothing uploaded)
    - GitHub Action with SARIF for code scanning
-   - Docker or a source checkout today; npx locklint check db/migrate after the first npm release
+   - npx locklint check db/migrate (or Docker / from source)
 
 5/ Repo + playground here: <link>
    Stars, rule ideas and false-positive reports are welcome.

@@ -1,6 +1,6 @@
 {
   "name": "@locklint/lsp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Language Server Protocol implementation for LockLint: live Postgres migration diagnostics in any editor.",
   "license": "MIT",
   "type": "module",

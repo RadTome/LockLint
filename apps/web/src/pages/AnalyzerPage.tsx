@@ -25,6 +25,13 @@ const SIZES: TableSizeHint[] = ['small', 'medium', 'large', 'huge'];
 const FAIL_ONS = ['critical', 'high', 'medium', 'low', 'info', 'never'] as const;
 const SEVERITY_FILTERS: SeverityFilter[] = ['all', 'critical', 'high', 'medium', 'low', 'info'];
 const OUTPUT_TABS: OutputTab[] = ['findings', 'fixes', 'markdown', 'json', 'sarif'];
+const CI_PATH_PRESETS = [
+  { id: 'default', label: 'SQL / Rails', path: 'db/migrate/**/*.sql' },
+  { id: 'prisma', label: 'Prisma', path: 'prisma/migrations/**/*.sql' },
+  { id: 'drizzle', label: 'Drizzle', path: 'drizzle/**/*.sql' },
+  { id: 'supabase', label: 'Supabase', path: 'supabase/migrations/**/*.sql' },
+] as const;
+type CiPresetId = (typeof CI_PATH_PRESETS)[number]['id'];
 const INVALID_SHARE_MESSAGE =
   `This share link is invalid or its migration is over the ${MAX_SQL_KB} KB limit. Paste your SQL or pick a sample instead.`;
 
@@ -54,6 +61,8 @@ export function AnalyzerPage() {
   );
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [ciPreset, setCiPreset] = useState<CiPresetId>('default');
+  const [copiedWorkflow, setCopiedWorkflow] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [inputError, setInputError] = useState<string | null>(initialHash.error);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -107,6 +116,28 @@ export function AnalyzerPage() {
   const markdown = useMemo(() => formatMarkdown(report), [report]);
   const sarif = useMemo(() => formatSarif(report), [report]);
   const json = useMemo(() => JSON.stringify(report, null, 2), [report]);
+  const selectedCiPath =
+    CI_PATH_PRESETS.find((preset) => preset.id === ciPreset)?.path ?? CI_PATH_PRESETS[0].path;
+  const actionYaml = useMemo(
+    () =>
+      [
+        '- uses: RadToMe/LockLint@v1',
+        '  with:',
+        `    path: ${selectedCiPath}`,
+        '    changed-from: auto',
+        `    postgres-version: ${pg}`,
+        `    table-size: ${size}`,
+        `    fail-on: ${failOn}`,
+        '    comment: true',
+      ].join('\n'),
+    [selectedCiPath, pg, size, failOn],
+  );
+
+  async function handleCopyWorkflow() {
+    const ok = await copyText(actionYaml);
+    setCopiedWorkflow(ok);
+    if (ok) setTimeout(() => setCopiedWorkflow(false), 1800);
+  }
 
   async function handleShare() {
     let token: string;
@@ -418,11 +449,36 @@ export function AnalyzerPage() {
               <span className="text-xs font-bold uppercase tracking-wider">Put this in CI</span>
             </div>
             <p className="mt-2 text-xs leading-6 text-muted">
-              Run the same check on every pull request with the CLI or GitHub Action, upload SARIF, and fail
-              the merge when your policy says so.
+              Run these exact settings on every pull request with the zero-dependency GitHub Action.
             </p>
+            <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Migration folder preset">
+              {CI_PATH_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setCiPreset(preset.id)}
+                  aria-pressed={ciPreset === preset.id}
+                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                    ciPreset === preset.id
+                      ? 'bg-accent/15 text-accent'
+                      : 'bg-surface-2 text-muted hover:text-fg'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <pre
+              aria-label="GitHub Action workflow snippet"
+              className="mt-3 overflow-x-auto rounded-lg border border-line bg-canvas p-3 font-mono text-[11px] leading-5 text-fg/90"
+            >
+              {actionYaml}
+            </pre>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Link to="/docs" className="btn-primary !py-2 !text-xs">
+              <button type="button" className="btn-primary !py-2 !text-xs" onClick={handleCopyWorkflow}>
+                {copiedWorkflow ? 'Copied workflow' : 'Copy GitHub Action'}
+              </button>
+              <Link to="/docs#github-action" className="btn-ghost !py-2 !text-xs">
                 Integration docs
               </Link>
             </div>

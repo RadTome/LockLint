@@ -16,17 +16,13 @@ Or open the Extensions view, choose **… → Install from VSIX…**, and select
 
 ### Language server
 
-The `@locklint/lsp` package is **not published to npm yet**, so `locklint-lsp` will not be on your PATH after installing the extension. The extension starts whatever command is configured in `locklint.serverPath` (default: `locklint-lsp`).
-
-Until the first npm release, build the server from a checkout and point the setting at a command you can actually run:
+Install the `@locklint/lsp` language server globally so `locklint-lsp` is on your `PATH`:
 
 ```bash
-npm run build:lsp
-# optional: expose the bin as locklint-lsp on PATH
-npm link ./packages/lsp
+npm install -g @locklint/lsp
 ```
 
-Then in VS Code settings:
+The extension starts whatever command is configured in `locklint.serverPath` (default: `locklint-lsp`). To configure it explicitly in VS Code settings:
 
 ```json
 {
@@ -34,10 +30,14 @@ Then in VS Code settings:
 }
 ```
 
-`serverPath` is a single command with no arguments, so use the `locklint-lsp` shim (or an absolute path to it) rather than bare `node`. After the first npm release you will also be able to install it globally:
+`serverPath` is a single command with no arguments, so use the `locklint-lsp` shim (or an absolute path to it) rather than bare `node`.
+
+From a source checkout instead:
 
 ```bash
-npm install -g @locklint/lsp
+npm run build:lsp
+# optional: expose the bin as locklint-lsp on PATH
+npm link ./packages/lsp
 ```
 
 ## Development

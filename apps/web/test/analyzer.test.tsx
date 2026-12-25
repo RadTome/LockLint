@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { MAX_SQL_SIZE } from '../src/lib/limits';
@@ -101,5 +101,35 @@ describe('analyzer workbench', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /^info ·/ }));
     expect(screen.queryByText(/ADD COLUMN NOT NULL without a default/)).not.toBeInTheDocument();
+  });
+
+  it('generates and copies a GitHub Action snippet matched to playground settings', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderAnalyzer();
+
+    const snippet = screen.getByLabelText('GitHub Action workflow snippet');
+    expect(snippet.textContent).toContain('path: db/migrate/**/*.sql');
+    expect(snippet.textContent).toContain('uses: RadToMe/LockLint@v1');
+
+    fireEvent.change(screen.getByLabelText('Postgres version'), { target: { value: '16' } });
+    fireEvent.change(screen.getByLabelText('Table size hint'), { target: { value: 'huge' } });
+    fireEvent.change(screen.getByLabelText('Policy fail threshold'), { target: { value: 'never' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Prisma' }));
+
+    expect(snippet.textContent).toContain('path: prisma/migrations/**/*.sql');
+    expect(snippet.textContent).toContain('postgres-version: 16');
+    expect(snippet.textContent).toContain('table-size: huge');
+    expect(snippet.textContent).toContain('fail-on: never');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Drizzle' }));
+    expect(snippet.textContent).toContain('path: drizzle/**/*.sql');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Supabase' }));
+    expect(snippet.textContent).toContain('path: supabase/migrations/**/*.sql');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy GitHub Action' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copied workflow' })).toBeInTheDocument());
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('path: supabase/migrations/**/*.sql'));
   });
 });

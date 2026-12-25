@@ -1,6 +1,6 @@
 {
   "name": "locklint",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "CI-friendly Postgres migration safety checker with pretty, JSON, Markdown, SARIF and GitHub annotation output.",
   "license": "MIT",
   "type": "module",
