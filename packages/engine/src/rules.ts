@@ -471,9 +471,11 @@ export function evaluateRules(context: RuleContext): Finding[] {
 
   // MS037: unbounded or excessive lock_timeout.
   for (const statement of statements) {
-    const match = /^set\s+(?:local\s+)?lock_timeout\s*(?:=|to)\s*(.+)$/i.exec(statement.normalized);
-    if (!match?.[1]) continue;
-    const ms = parseTimeoutMs(match[1]);
+    const match = /^set\s+(?:local\s+)?lock_timeout\s*(?:=|to)\s*/i.exec(statement.normalized);
+    if (!match) continue;
+    const rawTimeout = statement.normalized.slice(match[0].length).trim();
+    if (!rawTimeout) continue;
+    const ms = parseTimeoutMs(rawTimeout);
     if (ms === undefined) continue;
     if (ms === 0 || ms > MAX_RECOMMENDED_LOCK_TIMEOUT_MS) {
       add(
@@ -488,7 +490,7 @@ export function evaluateRules(context: RuleContext): Finding[] {
         },
         ms === 0
           ? 'Setting lock_timeout to 0 disables lock-wait protection; this migration can wait indefinitely and pile up queries behind it.'
-          : `lock_timeout (${match[1].trim()}) exceeds 30s, leaving a long window for queries to queue behind this migration.`,
+          : `lock_timeout (${rawTimeout}) exceeds 30s, leaving a long window for queries to queue behind this migration.`,
       );
     }
   }
