@@ -503,6 +503,60 @@ CREATE UNLOGGED TABLE events_new (LIKE events INCLUDING ALL);
 -- backfill in batches, swap names in a maintenance window`,
     seoKeywords: ['postgres set unlogged rewrite', 'alter table set logged lock', 'unlogged table migration'],
   },
+  {
+    id: 'MS035',
+    slug: 'rls-enabled-without-policy',
+    title: 'ENABLE ROW LEVEL SECURITY without a policy',
+    severity: 'high',
+    category: 'compatibility',
+    summary: 'Enabling Row Level Security without a matching CREATE POLICY blocks all non-owner reads and writes immediately.',
+    why: 'In PostgreSQL (and Supabase), Row Level Security is default-deny. As soon as ENABLE ROW LEVEL SECURITY commits without any policy defined for the table, every query from application roles such as authenticated or anon returns zero rows for reads and fails inserts and updates until a policy exists.',
+    lock: 'Brief SHARE UPDATE EXCLUSIVE or ACCESS EXCLUSIVE metadata lock; the real failure is immediate silent denial of traffic.',
+    badExample: 'ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;',
+    goodExample: `ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "documents_select_own"
+  ON public.documents
+  FOR SELECT
+  TO authenticated
+  USING (auth.uid() = owner_id);`,
+    seoKeywords: ['supabase enable row level security no policy', 'postgres rls default deny migration', 'enable rls blocks queries'],
+  },
+  {
+    id: 'MS036',
+    slug: 'create-table-without-primary-key',
+    title: 'CREATE TABLE without a PRIMARY KEY',
+    severity: 'low',
+    category: 'hygiene',
+    summary: 'Tables without a primary key break logical replication updates/deletes and online rewrite tools like pg_repack.',
+    why: 'Logical replication, CDC pipelines (Debezium, Supabase Realtime), and online maintenance tools such as pg_repack need a stable row identity to apply updates and deletes safely. Adding a primary key later on a populated table requires building a unique index and scanning every row.',
+    lock: 'CREATE TABLE itself takes no conflicting lock, but fixing a missing primary key later requires an index build and metadata lock.',
+    badExample: `CREATE TABLE public.audit_events (
+  event_type text NOT NULL,
+  payload jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);`,
+    goodExample: `CREATE TABLE public.audit_events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_type text NOT NULL,
+  payload jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);`,
+    seoKeywords: ['postgres create table without primary key', 'pg_repack requires primary key', 'logical replication missing primary key'],
+  },
+  {
+    id: 'MS037',
+    slug: 'unbounded-lock-timeout',
+    title: 'Unbounded or excessive lock_timeout',
+    severity: 'medium',
+    category: 'locking',
+    summary: 'Setting lock_timeout to 0 disables lock-wait protection, and values above 30s still allow long query queues to pile up.',
+    why: 'When a DDL migration waits for a strong lock, every incoming query that touches the table queues behind it. Setting lock_timeout = 0 waits forever, and setting it to minutes defeats the safety valve: connection pools saturate and the database appears down long before the migration aborts.',
+    lock: 'Does not take a lock itself, but removes the guard that bounds lock-queue outages.',
+    badExample: "SET lock_timeout = '0';\nALTER TABLE orders ADD COLUMN status text;",
+    goodExample: "SET lock_timeout = '5s';\nALTER TABLE orders ADD COLUMN status text;",
+    seoKeywords: ['postgres lock_timeout 0 migration', 'postgres excessive lock_timeout', 'lock queue timeout best practice'],
+  },
 ];
 
 export const RULE_BY_ID: ReadonlyMap<string, RuleDoc> = new Map(RULES.map((rule) => [rule.id, rule]));

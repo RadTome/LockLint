@@ -330,6 +330,65 @@ ${withSemicolon(op.raw)}`;
 CREATE ${persistence}TABLE ${tableNew} (LIKE ${table} INCLUDING ALL);
 -- Backfill in batches, then swap table names in a maintenance window.`;
     }
+    case 'MS035':
+      return `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+
+-- Add policies matching your access rules (default-deny otherwise):
+CREATE POLICY "${safeIdent(tableName)}_select"
+  ON ${table}
+  FOR SELECT
+  TO authenticated
+  USING (<predicate>);`;
+    case 'MS036':
+      return `-- Add a primary key so logical replication and pg_repack can operate on ${table}:
+-- id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY`;
+    case 'MS037':
+      return "SET lock_timeout = '5s';";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Generate a safe, zero-placeholder single-line SQL replacement suitable for
+ * 1-click GitHub Pull Request suggestion blocks. Returns undefined when a fix
+ * requires manual choices, placeholders, or multiple statements.
+ */
+export function buildInlineFix(
+  ruleId: string,
+  statementSql: string,
+  options: RewriteOptions = {},
+): string | undefined {
+  const trimmed = statementSql.trim();
+  if (!trimmed || trimmed.includes('\n') || trimmed.includes('\r')) return undefined;
+  const normalizedOriginal = withSemicolon(trimmed);
+  const pg = options.postgresVersion ?? 15;
+
+  switch (ruleId) {
+    case 'MS005':
+    case 'MS027': {
+      const candidate = addConcurrently(trimmed);
+      return candidate !== normalizedOriginal && !candidate.includes('<') ? candidate : undefined;
+    }
+    case 'MS010': {
+      if (/\bconcurrently\b/i.test(trimmed)) return undefined;
+      const candidate = withSemicolon(trimmed.replace(/^(\s*drop\s+index)\s+/i, '$1 CONCURRENTLY '));
+      return candidate !== normalizedOriginal ? candidate : undefined;
+    }
+    case 'MS018': {
+      if (pg < 12 || /\bconcurrently\b/i.test(trimmed)) return undefined;
+      const candidate = withSemicolon(
+        trimmed.replace(
+          /^(\s*reindex(?:\s+\([^)]*\))?\s+(?:index|table|schema|database|system))\s+/i,
+          '$1 CONCURRENTLY ',
+        ),
+      );
+      return candidate !== normalizedOriginal ? candidate : undefined;
+    }
+    case 'MS037':
+      return /^set\s+local\b/i.test(trimmed)
+        ? "SET LOCAL lock_timeout = '5s';"
+        : "SET lock_timeout = '5s';";
     default:
       return undefined;
   }

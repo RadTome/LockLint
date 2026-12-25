@@ -16,6 +16,11 @@ export type Grade = 'A' | 'B' | 'C' | 'D' | 'F';
 
 export type TableSizeHint = 'small' | 'medium' | 'large' | 'huge';
 
+export type MigrationFramework = 'prisma' | 'drizzle' | 'supabase' | 'flyway' | 'rails';
+
+/** Per-table approximate row count or explicit size hint, keyed by table name. */
+export type TableStats = Record<string, number | TableSizeHint>;
+
 export type LockDuration = 'instant' | 'metadata' | 'scan' | 'rewrite' | 'index_build';
 
 export type EstimatedRisk = 'low' | 'moderate' | 'high' | 'severe';
@@ -39,6 +44,10 @@ export interface PolicyConfig {
   /** Major Postgres version, e.g. 15. Default 15. */
   postgresVersion?: number;
   tableSizeHint?: TableSizeHint;
+  /** Optional per-table row counts or size hints (no database connection required). */
+  tableStats?: TableStats;
+  /** Optional migration framework for transaction-aware rules (e.g. prisma, drizzle, supabase). */
+  framework?: MigrationFramework;
 }
 
 export interface Suppression {
@@ -54,6 +63,10 @@ export interface AnalyzeOptions {
   policy?: PolicyConfig;
   postgresVersion?: number;
   tableSizeHint?: TableSizeHint;
+  /** Optional per-table row counts or size hints overriding tableSizeHint for matching tables. */
+  tableStats?: TableStats;
+  /** Optional migration framework for transaction-aware MS006 detection. */
+  framework?: MigrationFramework;
   /** Include informational findings in the report. Default true. */
   includeInfo?: boolean;
   /**
@@ -145,6 +158,12 @@ export interface OperationDetails {
   refreshMatview?: boolean;
   /** Explicit LOCK TABLE mode, e.g. "ACCESS EXCLUSIVE". */
   explicitLock?: string;
+  /** True when ALTER TABLE ... ENABLE ROW LEVEL SECURITY is used. */
+  enableRls?: boolean;
+  /** True when CREATE TABLE defines a PRIMARY KEY (inline or table constraint). */
+  hasPrimaryKey?: boolean;
+  /** True for CREATE TEMP/TEMPORARY TABLE, CREATE TABLE ... LIKE, CTAS, or PARTITION OF. */
+  skipPkCheck?: boolean;
 }
 
 export interface Operation {
@@ -174,6 +193,8 @@ export interface Finding {
   suggestion?: string;
   /** Safe multi-step SQL, when we can generate one. */
   rewrite?: string;
+  /** Safe, zero-placeholder single-statement replacement suitable for 1-click PR suggestions. */
+  inlineFix?: string;
   docsSlug?: string;
   policyAction?: 'warn' | 'error';
 }

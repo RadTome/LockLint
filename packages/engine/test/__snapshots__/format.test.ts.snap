@@ -83,6 +83,7 @@ ALTER TABLE users ADD COLUMN plan text NOT NULL;",
     {
       "column": undefined,
       "docsSlug": "create-index-non-concurrent",
+      "inlineFix": "CREATE INDEX CONCURRENTLY idx_users_plan ON users (plan);",
       "line": 3,
       "lock": {
         "blocksReads": false,

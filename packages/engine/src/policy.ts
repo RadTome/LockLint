@@ -1,4 +1,13 @@
-import type { AnalyzeOptions, Finding, PolicyConfig, PolicyRuleAction, Severity, TableSizeHint } from './types.js';
+import type {
+  AnalyzeOptions,
+  Finding,
+  MigrationFramework,
+  PolicyConfig,
+  PolicyRuleAction,
+  Severity,
+  TableSizeHint,
+  TableStats,
+} from './types.js';
 import { SEVERITIES } from './types.js';
 
 export interface NormalizedPolicy {
@@ -6,6 +15,8 @@ export interface NormalizedPolicy {
   rules: Record<string, PolicyRuleAction>;
   postgresVersion: number;
   tableSizeHint: TableSizeHint;
+  tableStats?: TableStats;
+  framework?: MigrationFramework;
 }
 
 export const DEFAULT_POLICY: NormalizedPolicy = {
@@ -22,6 +33,8 @@ export function normalizePolicy(options: AnalyzeOptions = {}): NormalizedPolicy 
     rules: { ...(policy.rules ?? {}) },
     postgresVersion: options.postgresVersion ?? policy.postgresVersion ?? 15,
     tableSizeHint: options.tableSizeHint ?? policy.tableSizeHint ?? 'medium',
+    tableStats: options.tableStats ?? policy.tableStats,
+    framework: options.framework ?? policy.framework,
   };
 }
 

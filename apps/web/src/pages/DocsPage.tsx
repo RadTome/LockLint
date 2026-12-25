@@ -43,8 +43,10 @@ repos:
 
 const MINIMAL_ACTION = `- uses: RadToMe/LockLint@v1
   with:
-    changed-from: auto   # lint only .sql migrations changed in this PR
-    comment: true        # post/update a sticky PR comment with safe SQL rewrites`;
+    changed-from: auto     # lint only .sql migrations changed in this PR
+    comment: on-findings   # quiet on clean PRs; updates existing comment to "All clear"
+    suggest-fixes: true    # 1-click GitHub PR suggestions for safe single-line fixes
+    framework: auto        # detects Prisma, Drizzle, Supabase, Rails defaults`;
 
 const ACTION = `name: Migration safety
 on:
@@ -70,7 +72,9 @@ jobs:
           fail-on: high
           format: sarif
           output: locklint.sarif
-          comment: true
+          comment: on-findings
+          suggest-fixes: true
+          framework: auto
       - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
@@ -223,6 +227,8 @@ const CLI_FLAGS: string[][] = [
   ['--fail-on <sev>', 'critical, high (default), medium, low, info, never'],
   ['--pg <9-18>', 'Postgres major version for version-specific rules'],
   ['--size <hint>', 'small, medium (default), large, huge'],
+  ['--table-stats <file>', 'JSON file mapping table names to row counts or size hints'],
+  ['--framework <name>', 'prisma, drizzle, supabase, flyway, rails (transaction-aware MS006)'],
   ['--changed-from <ref>', 'Only check .sql files changed since a git ref'],
   ['--config <file>', 'Project config (default: .locklint.json)'],
   ['--no-config', 'Ignore .locklint.json'],
@@ -245,11 +251,13 @@ const FRAMEWORK_PATHS: string[][] = [
 ];
 
 const ACTION_INPUTS: string[][] = [
-  ['path', 'File, directory, glob or list to check (default db/migrate/**/*.sql, or all changed .sql files with changed-from)'],
+  ['path', 'File, directory, glob or list to check (auto-detects Prisma/Drizzle/Supabase/Rails dirs when omitted)'],
   ['changed-from', 'Only check .sql files changed since a git ref, or "auto" for PR base / push parent'],
   ['fail-on', 'Lowest failing severity (defaults to .locklint.json / policy, or high)'],
   ['postgres-version', 'Postgres major version 9-18 (defaults to config / policy, or 15)'],
   ['table-size', 'Table size hint: small, medium, large, huge (defaults to config / policy, or medium)'],
+  ['table-stats', 'Optional JSON mapping table names to row counts or size hints (no DB required)'],
+  ['framework', 'auto, prisma, drizzle, supabase, flyway, rails, or none'],
   ['config / no-config', 'Explicit config JSON path, or true to ignore .locklint.json'],
   ['policy', 'Optional policy JSON overlaid on top of config'],
   ['baseline', 'Optional baseline JSON file to suppress acknowledged findings'],
@@ -258,7 +266,10 @@ const ACTION_INPUTS: string[][] = [
   ['output', 'Write the report to a file (creates parent dirs; writes empty valid report on 0 matches)'],
   ['annotations', 'Emit inline GitHub annotations on findings (default true)'],
   ['summary', 'Append Markdown report to the GitHub Actions job summary (default true)'],
-  ['comment', 'Post/update a sticky PR comment even on policy failure (default false)'],
+  ['comment', 'Sticky PR comment mode: false, on-findings, or true/always (default false)'],
+  ['suggest-fixes', 'Post 1-click GitHub PR review suggestion blocks for safe single-line fixes (default false)'],
+  ['playground-links', 'Include pre-loaded Playground links in PR comments for migrations <= 8 KB (default false)'],
+  ['collapsible-rewrites', 'Wrap SQL rewrites in collapsible <details> blocks inside PR comments (default true)'],
   ['no-info / fix', 'Hide info findings / print generated rewrites in pretty output'],
   ['fail-on-empty', 'Fail if 0 migration files match (default false)'],
   ['working-directory', 'Subdirectory to run in for monorepos (default .)'],
@@ -269,6 +280,8 @@ const CONFIG_KEYS: string[][] = [
   ['failOn', 'critical · high · medium · low · info · never (default high)'],
   ['postgresVersion', '9–18 (default 15)'],
   ['tableSizeHint', 'small · medium · large · huge (default medium)'],
+  ['tableStats', 'Map of table names to approximate row counts or size hints'],
+  ['framework', 'prisma · drizzle · supabase · flyway · rails'],
   ['rules', 'Per-rule off · warn · error, e.g. { "MS024": "off" }'],
   ['baseline', 'Baseline file used by check when present'],
   ['extends', 'Inherit from another config (org-wide policy)'],

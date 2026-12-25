@@ -22,6 +22,7 @@ import {
 } from '@locklint/engine';
 import type {
   AnalysisReport,
+  MigrationFramework,
   PluginFinding,
   PolicyConfig,
   PolicyRuleAction,
@@ -29,6 +30,7 @@ import type {
   Severity,
   SqlStatement,
   TableSizeHint,
+  TableStats,
 } from '@locklint/engine';
 import { parseBaseline, serializeBaseline, suppressionsFor, withFileEntries } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
@@ -126,6 +128,8 @@ Check options:
   --fail-on <severity|never>             Lowest severity that fails (default: high)
   --pg <9-18>                           Postgres major version (default: 15)
   --size <small|medium|large|huge>       Table size hint (default: medium)
+  --table-stats <file.json>             Per-table row counts or size hints JSON
+  --framework <prisma|drizzle|supabase|flyway|rails>  Framework transaction rules
   --changed-from <git-ref>              Only check .sql files changed since a ref
   --config <file.json>                  Project config (default: .locklint.json if present)
   --no-config                           Ignore .locklint.json
@@ -160,6 +164,7 @@ Examples:
 
 export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 export const SIZES: TableSizeHint[] = ['small', 'medium', 'large', 'huge'];
+export const FRAMEWORKS: readonly MigrationFramework[] = ['prisma', 'drizzle', 'supabase', 'flyway', 'rails'] as const;
 export const FORMATS = ['pretty', 'json', 'markdown', 'sarif', 'github', 'junit', 'html'] as const;
 export type Format = (typeof FORMATS)[number];
 const RULE_ACTIONS: PolicyRuleAction[] = ['off', 'warn', 'error'];
@@ -172,6 +177,8 @@ export interface PolicyOverride {
   rules?: Record<string, PolicyRuleAction>;
   postgresVersion?: number;
   tableSizeHint?: TableSizeHint;
+  tableStats?: TableStats;
+  framework?: MigrationFramework;
 }
 
 export interface ProjectConfig extends PolicyConfig {
@@ -205,6 +212,34 @@ function parseJsonObject(text: string, source: string): Record<string, unknown> 
   return raw as Record<string, unknown>;
 }
 
+function validateTableStatsObject(value: unknown, source: string): TableStats {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${source}: "tableStats" must be an object mapping table names to row counts or size hints.`);
+  }
+  const result: TableStats = {};
+  for (const [table, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof entry === 'number') {
+      if (!Number.isFinite(entry) || entry < 0) {
+        throw new Error(`${source}: tableStats["${table}"] must be a non-negative finite number or size hint.`);
+      }
+      result[table] = entry;
+    } else if (typeof entry === 'string' && SIZES.includes(entry as TableSizeHint)) {
+      result[table] = entry as TableSizeHint;
+    } else {
+      throw new Error(
+        `${source}: tableStats["${table}"] must be a non-negative number or one of ${SIZES.join(', ')}.`,
+      );
+    }
+  }
+  return result;
+}
+
+/** Parse a standalone table-stats JSON file mapping table names to row counts or size hints. */
+export function parseTableStats(text: string, source: string): TableStats {
+  const raw = parseJsonObject(text, source);
+  return validateTableStatsObject(raw, source);
+}
+
 function validatePolicyFields(raw: Record<string, unknown>, source: string): void {
   if (raw.failOn !== undefined) {
     if (typeof raw.failOn !== 'string' || (raw.failOn !== 'never' && !SEVERITIES.includes(raw.failOn as Severity))) {
@@ -219,6 +254,14 @@ function validatePolicyFields(raw: Record<string, unknown>, source: string): voi
   if (raw.tableSizeHint !== undefined) {
     if (typeof raw.tableSizeHint !== 'string' || !SIZES.includes(raw.tableSizeHint as TableSizeHint)) {
       throw new Error(`${source}: "tableSizeHint" must be one of ${SIZES.join(', ')}.`);
+    }
+  }
+  if (raw.tableStats !== undefined) {
+    validateTableStatsObject(raw.tableStats, source);
+  }
+  if (raw.framework !== undefined) {
+    if (typeof raw.framework !== 'string' || !FRAMEWORKS.includes(raw.framework as MigrationFramework)) {
+      throw new Error(`${source}: "framework" must be one of ${FRAMEWORKS.join(', ')}.`);
     }
   }
   if (raw.rules !== undefined) {
@@ -266,10 +309,16 @@ export function parseConfig(text: string, source: string): ProjectConfig {
 }
 
 export function mergeConfig(base: ProjectConfig, override: ProjectConfig): ProjectConfig {
+  const mergedStats =
+    base.tableStats || override.tableStats
+      ? { ...(base.tableStats ?? {}), ...(override.tableStats ?? {}) }
+      : undefined;
   return {
     failOn: override.failOn ?? base.failOn,
     postgresVersion: override.postgresVersion ?? base.postgresVersion,
     tableSizeHint: override.tableSizeHint ?? base.tableSizeHint,
+    ...(mergedStats ? { tableStats: mergedStats } : {}),
+    ...(override.framework ?? base.framework ? { framework: override.framework ?? base.framework } : {}),
     rules: { ...(base.rules ?? {}), ...(override.rules ?? {}) },
     baseline: override.baseline ?? base.baseline,
     exclude: [...(base.exclude ?? []), ...(override.exclude ?? [])],
@@ -407,10 +456,16 @@ export function guardPluginFindings(plugins: RulePlugin[]): GuardedPlugins {
 }
 
 export function mergePolicy(base: PolicyConfig, override: PolicyConfig): PolicyConfig {
+  const mergedStats =
+    base.tableStats || override.tableStats
+      ? { ...(base.tableStats ?? {}), ...(override.tableStats ?? {}) }
+      : undefined;
   return {
     failOn: override.failOn ?? base.failOn,
     postgresVersion: override.postgresVersion ?? base.postgresVersion,
     tableSizeHint: override.tableSizeHint ?? base.tableSizeHint,
+    ...(mergedStats ? { tableStats: mergedStats } : {}),
+    ...(override.framework ?? base.framework ? { framework: override.framework ?? base.framework } : {}),
     rules: { ...(base.rules ?? {}), ...(override.rules ?? {}) },
   };
 }
@@ -1097,6 +1152,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
   let failOn: Severity | 'never' | undefined;
   let pg: number | undefined;
   let size: TableSizeHint | undefined;
+  let tableStatsFile: string | undefined;
+  let framework: MigrationFramework | undefined;
   let configFile: string | undefined;
   let noConfig = false;
   let policyFile: string | undefined;
@@ -1115,6 +1172,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     '--fail-on',
     '--pg',
     '--size',
+    '--table-stats',
+    '--framework',
     '--changed-from',
     '--plugin',
     '--config',
@@ -1201,6 +1260,23 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       }
       size = sizeFlag.value as TableSizeHint;
       i = sizeFlag.next;
+      continue;
+    }
+    const tableStatsFlag = parseFlagValue(args, i, '--table-stats');
+    if (tableStatsFlag) {
+      tableStatsFile = tableStatsFlag.value;
+      i = tableStatsFlag.next;
+      continue;
+    }
+    const frameworkFlag = parseFlagValue(args, i, '--framework');
+    if (frameworkFlag) {
+      const value = frameworkFlag.value.toLowerCase();
+      if (!FRAMEWORKS.includes(value as MigrationFramework)) {
+        io.err(`--framework must be one of: ${FRAMEWORKS.join(', ')}.`);
+        return 2;
+      }
+      framework = value as MigrationFramework;
+      i = frameworkFlag.next;
       continue;
     }
     const changedFlag = parseFlagValue(args, i, '--changed-from');
@@ -1292,11 +1368,28 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     failOn: config.failOn,
     postgresVersion: config.postgresVersion,
     tableSizeHint: config.tableSizeHint,
+    ...(config.tableStats ? { tableStats: { ...config.tableStats } } : {}),
+    ...(config.framework ? { framework: config.framework } : {}),
     rules: config.rules ? { ...config.rules } : undefined,
   };
+  if (tableStatsFile) {
+    const text = await tryRead(tableStatsFile);
+    if (text === null) {
+      io.err(`Could not read table stats ${tableStatsFile}.`);
+      return 2;
+    }
+    try {
+      const stats = parseTableStats(text, tableStatsFile);
+      policy.tableStats = { ...(policy.tableStats ?? {}), ...stats };
+    } catch (error) {
+      io.err((error as Error).message);
+      return 2;
+    }
+  }
   if (failOn) policy.failOn = failOn;
   if (pg) policy.postgresVersion = pg;
   if (size) policy.tableSizeHint = size;
+  if (framework) policy.framework = framework;
 
   let files: string[];
   if (changedFrom) {

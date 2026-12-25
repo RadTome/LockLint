@@ -714,4 +714,30 @@ describe('locklint CLI', () => {
     // A normal migration is unaffected.
     expect((await run(['check', join(dir, 'safe.sql')])).code).toBe(0);
   });
+
+  it('supports --table-stats and --framework flags and validates invalid inputs', async () => {
+    const idxFile = join(dir, 'tiny-idx.sql');
+    await writeFile(idxFile, 'CREATE INDEX idx_flags ON feature_flags (key);\n');
+    const statsFile = join(dir, 'table-stats.json');
+    await writeFile(statsFile, JSON.stringify({ feature_flags: 25, users: 12_000_000 }));
+
+    const tiny = await run(['check', idxFile, '--table-stats', statsFile, '--format', 'json']);
+    expect(tiny.code).toBe(0);
+    const tinyReport = JSON.parse(tiny.out) as { findings: Array<{ ruleId: string; severity: string }> };
+    expect(tinyReport.findings.find((f) => f.ruleId === 'MS005')?.severity).toBe('medium');
+
+    const badStats = join(dir, 'bad-stats.json');
+    await writeFile(badStats, JSON.stringify({ users: -5 }));
+    expect((await run(['check', idxFile, '--table-stats', badStats])).code).toBe(2);
+    expect((await run(['check', idxFile, '--table-stats', join(dir, 'missing-stats.json')])).code).toBe(2);
+
+    const concurrentFile = join(dir, 'concurrent-prisma.sql');
+    await writeFile(concurrentFile, 'CREATE INDEX CONCURRENTLY idx_u ON users (email);\n');
+    const prisma = await run(['check', concurrentFile, '--framework', 'prisma', '--format', 'json']);
+    expect(prisma.code).toBe(1);
+    const prismaReport = JSON.parse(prisma.out) as { findings: Array<{ ruleId: string }> };
+    expect(prismaReport.findings.map((f) => f.ruleId)).toContain('MS006');
+
+    expect((await run(['check', concurrentFile, '--framework', 'unknown'])).code).toBe(2);
+  });
 });

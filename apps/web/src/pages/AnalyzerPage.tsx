@@ -128,7 +128,8 @@ export function AnalyzerPage() {
         `    postgres-version: ${pg}`,
         `    table-size: ${size}`,
         `    fail-on: ${failOn}`,
-        '    comment: true',
+        '    comment: on-findings',
+        '    suggest-fixes: true',
       ].join('\n'),
     [selectedCiPath, pg, size, failOn],
   );

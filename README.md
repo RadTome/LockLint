@@ -23,7 +23,7 @@ No database connection. No account. Your SQL never leaves your machine.
 ```console
 $ locklint check db/migrate/042_add_plan.sql
 
-LockLint 1.0.3  ·  score 45/100 (D)  ·  high risk
+LockLint 1.1.0  ·  score 45/100 (D)  ·  high risk
 2 statements · 3 findings (1 critical, 1 high, 1 medium, 0 low)
 Policy: FAIL (MS001, MS005)
 
@@ -50,11 +50,15 @@ Add LockLint to pull requests in under a minute. The Action runs directly on Git
 ```yaml
 - uses: RadToMe/LockLint@v1
   with:
-    changed-from: auto   # lint only .sql migrations changed in this PR
-    comment: true        # post/update a sticky PR comment with safe SQL rewrites
+    changed-from: auto     # lint only .sql migrations changed in this PR
+    comment: on-findings   # quiet on clean PRs; updates existing comment to "All clear"
+    suggest-fixes: true    # 1-click GitHub PR suggestions for safe single-line fixes
+    framework: auto        # detects Prisma, Drizzle, Supabase, Rails defaults
 ```
 
-> **Roll out non-blocking first:** add `fail-on: never` with `comment: true` for your first couple of weeks so reviewers see lock warnings and safe rewrites on real PRs before you turn the gate on.
+> **Zero-config path detection:** when `path:` and `changed-from:` are omitted, LockLint automatically detects `prisma/migrations`, `drizzle`, `supabase/migrations`, `db/migrate`, `db/migration`, and `migrations`.
+>
+> **Roll out non-blocking first:** add `fail-on: never` with `comment: on-findings` for your first couple of weeks so reviewers see lock warnings and safe rewrites on real PRs before you turn the gate on.
 
 ### Framework path presets
 
@@ -101,7 +105,7 @@ jobs:
           sarif_file: locklint.sarif
 ```
 
-The moving `@v1` tag always tracks the latest `v1.x.y` release. For strict immutable pinning, use an exact tag (such as `RadToMe/LockLint@v1.0.3`) or a full 40-character commit SHA. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `working-directory`, and more).
+The moving `@v1` tag always tracks the latest `v1.x.y` release. For strict immutable pinning, use an exact tag (such as `RadToMe/LockLint@v1.1.0`) or a full 40-character commit SHA. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `table-stats`, `framework`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `suggest-fixes`, `playground-links`, `collapsible-rewrites`, `working-directory`, and more).
 
 The Action appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
 
@@ -168,6 +172,8 @@ locklint check migration.sql --format sarif > locklint.sarif
 locklint check --changed-from origin/main          # only files changed since a ref
 locklint check migration.sql --fail-on critical    # or never, high, medium, low, info
 locklint check migration.sql --pg 15 --size large  # Postgres version and table-size hint
+locklint check migration.sql --table-stats stats.json  # per-table row counts / size hints
+locklint check migration.sql --framework prisma    # framework transaction-aware MS006
 locklint check migration.sql --policy policy.json --fix
 locklint check migration.sql --fix-out safe.sql     # write the rewritten migration
 locklint check db/migrate --baseline .locklint-baseline.json
@@ -194,7 +200,7 @@ With [pre-commit](https://pre-commit.com):
 ```yaml
 repos:
   - repo: https://github.com/RadToMe/LockLint
-    rev: v1.0.3   # the latest vX.Y.Z release tag
+    rev: v1.1.0   # the latest vX.Y.Z release tag
     hooks:
       - id: locklint
 ```
@@ -265,7 +271,7 @@ See [`packages/lsp/README.md`](packages/lsp/README.md) for editor configs and [`
 
 ## Rules
 
-34 lock-aware rules (`MS001`–`MS034`) cover rewrites, locking, data loss, constraints, indexes, partitions, transactions and more. Every rule has a stable ID, a severity, a lock explanation, a dangerous example and a safe pattern. Browse the catalog at `/rules`, read the full guides at [`/guides/`](https://radtome.github.io/LockLint/guides/), or run `locklint rules`.
+37 lock-aware rules (`MS001`–`MS037`) cover rewrites, locking, data loss, constraints, indexes, partitions, transactions, RLS, primary keys, and lock timeouts. Every rule has a stable ID, a severity, a lock explanation, a dangerous example and a safe pattern. Browse the catalog at `/rules`, read the full guides at [`/guides/`](https://radtome.github.io/LockLint/guides/), or run `locklint rules`.
 
 ## Project layout
 

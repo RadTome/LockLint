@@ -1,7 +1,7 @@
 {
   "name": "@locklint/engine",
-  "version": "1.0.3",
-  "description": "Lock-aware Postgres migration analysis engine: parser, lock model, 34 rules, policy, scoring, rewrites and SARIF.",
+  "version": "1.1.0",
+  "description": "Lock-aware Postgres migration analysis engine: parser, lock model, 37 rules, policy, scoring, rewrites and SARIF.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

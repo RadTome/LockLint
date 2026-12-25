@@ -15,7 +15,7 @@ import type {
   StatementSummary,
 } from './types.js';
 
-export const ENGINE_VERSION = '1.0.3';
+export const ENGINE_VERSION = '1.1.0';
 export const SCHEMA_VERSION = 1 as const;
 /** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 export const MAX_SQL_BYTES = 100 * 1024;
@@ -93,6 +93,9 @@ export function analyzeSql(sql: string, options: AnalyzeOptions = {}): AnalysisR
     operations,
     postgresVersion: policy.postgresVersion,
     tableSizeHint: policy.tableSizeHint,
+    tableStats: policy.tableStats,
+    framework: policy.framework,
+    rawSql: sql,
     options,
   });
 

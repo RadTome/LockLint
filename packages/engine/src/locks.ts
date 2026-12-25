@@ -1,4 +1,4 @@
-import type { LockInfo, Operation, TableSizeHint } from './types.js';
+import type { LockInfo, Operation, TableSizeHint, TableStats } from './types.js';
 
 /**
  * Heuristic lock model.
@@ -124,5 +124,89 @@ export function sizeEscalation(duration: LockInfo['duration'] | undefined, hint:
   if (!slow) return 0;
   if (hint === 'huge') return 2;
   if (hint === 'large') return 1;
+  return 0;
+}
+
+const VALID_SIZE_HINTS = new Set<string>(['small', 'medium', 'large', 'huge']);
+
+/** Normalize a table identifier for case-insensitive lookup. */
+export function normalizeTableKey(name: string): string {
+  return name.trim().replace(/"/g, '').toLowerCase();
+}
+
+/** Convert an approximate row count (e.g. from pg_class.reltuples) into a TableSizeHint. */
+export function rowCountToSizeHint(rows: number): TableSizeHint {
+  if (rows < 10_000) return 'small';
+  if (rows < 1_000_000) return 'medium';
+  if (rows < 10_000_000) return 'large';
+  return 'huge';
+}
+
+export interface ResolvedTableSize {
+  hint: TableSizeHint;
+  fromStats: boolean;
+  rows?: number;
+}
+
+/**
+ * Resolve the effective table-size hint for a table, checking exact,
+ * lowercased, and schema-stripped keys inside optional `tableStats`.
+ */
+export function resolveTableSize(
+  table: string | undefined,
+  defaultHint: TableSizeHint,
+  tableStats?: TableStats,
+): ResolvedTableSize {
+  if (!table || !tableStats) return { hint: defaultHint, fromStats: false };
+  const exact = table.trim();
+  const normalized = normalizeTableKey(table);
+  const unqualified = normalized.includes('.') ? normalized.slice(normalized.lastIndexOf('.') + 1) : normalized;
+  const candidates = [exact, normalized, unqualified];
+
+  let matched: number | TableSizeHint | undefined;
+  for (const key of candidates) {
+    if (Object.prototype.hasOwnProperty.call(tableStats, key)) {
+      matched = tableStats[key];
+      break;
+    }
+  }
+  if (matched === undefined) {
+    for (const [key, value] of Object.entries(tableStats)) {
+      const k = normalizeTableKey(key);
+      const kUnq = k.includes('.') ? k.slice(k.lastIndexOf('.') + 1) : k;
+      if (k === normalized || kUnq === unqualified) {
+        matched = value;
+        break;
+      }
+    }
+  }
+
+  if (typeof matched === 'string' && VALID_SIZE_HINTS.has(matched)) {
+    return { hint: matched as TableSizeHint, fromStats: true };
+  }
+  if (typeof matched === 'number' && Number.isFinite(matched) && matched >= 0) {
+    return { hint: rowCountToSizeHint(matched), fromStats: true, rows: matched };
+  }
+  return { hint: defaultHint, fromStats: false };
+}
+
+/**
+ * Signed severity shift for slow operations:
+ * - huge -> +2 (escalate)
+ * - large -> +1 (escalate)
+ * - small from explicit tableStats -> -1 (de-escalate tiny tables)
+ * - otherwise 0
+ */
+export function sizeSeverityDelta(
+  duration: LockInfo['duration'] | undefined,
+  hint: TableSizeHint,
+  fromStats: boolean,
+): number {
+  if (!duration) return 0;
+  const slow = duration === 'scan' || duration === 'rewrite' || duration === 'index_build';
+  if (!slow) return 0;
+  if (hint === 'huge') return 2;
+  if (hint === 'large') return 1;
+  if (hint === 'small' && fromStats) return -1;
   return 0;
 }

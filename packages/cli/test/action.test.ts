@@ -6,11 +6,17 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_SQL_BYTES } from '@locklint/engine';
 import {
+  collapseRewritesInMarkdown,
   COMMENT_FOOTER,
   COMMENT_MARKER,
+  detectDefaultMigrationPaths,
+  detectFramework,
+  encodePlaygroundLink,
   formatGithubOutputs,
   getInput,
+  parseAddedDiffLines,
   parseBoolInput,
+  parseCommentMode,
   runAction,
   truncateMarkdown,
 } from '../src/action.js';
@@ -697,5 +703,205 @@ describe('GitHub Action runner', () => {
       { appendFile: failingWrite },
     );
     expect(outputsFail.exitCode).toBe(2);
+  });
+
+  it('supports comment: on-findings (silent when clean, updates existing comment to All clear)', async () => {
+    const eventPath = join(workspace, 'pr-on-findings.json');
+    await writeFile(eventPath, JSON.stringify({ pull_request: { number: 51 } }));
+
+    // Clean PR with no existing comment -> no POST.
+    const cleanCalls: Array<{ method: string }> = [];
+    const cleanRes = await runWithEnv(
+      {
+        INPUT_PATH: 'db/migrate/001_safe.sql',
+        INPUT_COMMENT: 'on-findings',
+        'INPUT_GITHUB-TOKEN': 'ghs_test',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+      },
+      {
+        fetch: async (_url, init) => {
+          const method = init?.method ?? 'GET';
+          cleanCalls.push({ method });
+          return new Response(JSON.stringify([]), { status: 200 });
+        },
+      },
+    );
+    expect(cleanRes.exitCode).toBe(0);
+    expect(cleanCalls.map((c) => c.method)).toEqual(['GET']);
+
+    // Clean PR with existing sticky comment -> PATCH to All clear.
+    let patchedBody = '';
+    const resolvedRes = await runWithEnv(
+      {
+        INPUT_PATH: 'db/migrate/001_safe.sql',
+        INPUT_COMMENT: 'on-findings',
+        'INPUT_GITHUB-TOKEN': 'ghs_test',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+      },
+      {
+        fetch: async (_url, init) => {
+          const method = init?.method ?? 'GET';
+          if (method === 'GET') {
+            return new Response(JSON.stringify([{ id: 77, body: `${COMMENT_MARKER}\nold` }]), { status: 200 });
+          }
+          patchedBody = String((JSON.parse(String(init?.body)) as { body: string }).body);
+          return new Response(JSON.stringify({ id: 77 }), { status: 200 });
+        },
+      },
+    );
+    expect(resolvedRes.exitCode).toBe(0);
+    expect(patchedBody).toContain('All clear');
+    expect(patchedBody).toContain(COMMENT_FOOTER);
+  });
+
+  it('collapses rewrites in PR comments and includes opt-in playground links', async () => {
+    const eventPath = join(workspace, 'pr-ux.json');
+    await writeFile(eventPath, JSON.stringify({ pull_request: { number: 52 } }));
+
+    let postedBody = '';
+    const res = await runWithEnv(
+      {
+        INPUT_PATH: 'db/migrate/002_danger.sql',
+        INPUT_COMMENT: 'on-findings',
+        'INPUT_PLAYGROUND-LINKS': 'true',
+        'INPUT_COLLAPSIBLE-REWRITES': 'true',
+        'INPUT_GITHUB-TOKEN': 'ghs_test',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+      },
+      {
+        fetch: async (_url, init) => {
+          if ((init?.method ?? 'GET') === 'GET') return new Response(JSON.stringify([]), { status: 200 });
+          postedBody = String((JSON.parse(String(init?.body)) as { body: string }).body);
+          return new Response(JSON.stringify({ id: 88 }), { status: 201 });
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(1);
+    expect(postedBody).toContain('<details>');
+    expect(postedBody).toContain('<summary>Safer approach (generated SQL rewrite)</summary>');
+    expect(postedBody).toContain('https://radtome.github.io/LockLint/analyzer#s=');
+
+    const token = postedBody.split('#s=')[1]!.split(')')[0]!;
+    const decoded = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')) as { v: number; sql: string };
+    expect(decoded.v).toBe(1);
+    expect(decoded.sql).toContain('ALTER TABLE users ADD COLUMN plan text NOT NULL;');
+    expect(encodePlaygroundLink('x'.repeat(9000), { pg: 15, size: 'medium', failOn: 'high', includeInfo: true })).toBeNull();
+  });
+
+  it('posts deduplicated 1-click PR review suggestion blocks for safe single-line fixes', async () => {
+    const idxFile = join(workspace, 'db', 'migrate', '005_idx.sql');
+    await writeFile(idxFile, 'CREATE INDEX idx_orders_user ON orders (user_id);\n');
+    const eventPath = join(workspace, 'pr-suggest.json');
+    await writeFile(eventPath, JSON.stringify({ pull_request: { number: 53 } }));
+
+    let reviewBody: { event: string; comments: Array<{ path: string; line: number; body: string }> } | undefined;
+    const res = await runWithEnv(
+      {
+        INPUT_PATH: 'db/migrate/005_idx.sql',
+        'INPUT_SUGGEST-FIXES': 'true',
+        'INPUT_GITHUB-TOKEN': 'ghs_test',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+      },
+      {
+        fetch: async (url, init) => {
+          const u = String(url);
+          const method = init?.method ?? 'GET';
+          if (method === 'GET' && u.includes('/files')) {
+            return new Response(
+              JSON.stringify([
+                {
+                  filename: 'db/migrate/005_idx.sql',
+                  patch: '@@ -0,0 +1,1 @@\n+CREATE INDEX idx_orders_user ON orders (user_id);',
+                },
+              ]),
+              { status: 200 },
+            );
+          }
+          if (method === 'GET' && u.includes('/comments')) {
+            return new Response(JSON.stringify([]), { status: 200 });
+          }
+          reviewBody = JSON.parse(String(init?.body)) as typeof reviewBody;
+          return new Response(JSON.stringify({ id: 1 }), { status: 200 });
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(1);
+    expect(reviewBody?.event).toBe('COMMENT');
+    expect(reviewBody?.comments).toHaveLength(1);
+    expect(reviewBody?.comments[0]?.body).toContain('```suggestion\nCREATE INDEX CONCURRENTLY idx_orders_user ON orders (user_id);\n```');
+
+    // Second run deduplicates existing suggestion marker and skips POST.
+    let secondPost = false;
+    await runWithEnv(
+      {
+        INPUT_PATH: 'db/migrate/005_idx.sql',
+        'INPUT_SUGGEST-FIXES': 'true',
+        'INPUT_GITHUB-TOKEN': 'ghs_test',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+      },
+      {
+        fetch: async (url, init) => {
+          const u = String(url);
+          const method = init?.method ?? 'GET';
+          if (method === 'GET' && u.includes('/files')) {
+            return new Response(
+              JSON.stringify([
+                {
+                  filename: 'db/migrate/005_idx.sql',
+                  patch: '@@ -0,0 +1,1 @@\n+CREATE INDEX idx_orders_user ON orders (user_id);',
+                },
+              ]),
+              { status: 200 },
+            );
+          }
+          if (method === 'GET' && u.includes('/comments')) {
+            return new Response(
+              JSON.stringify([
+                { path: 'db/migrate/005_idx.sql', body: '<!-- locklint-suggestion:MS005:1 -->' },
+              ]),
+              { status: 200 },
+            );
+          }
+          secondPost = true;
+          return new Response('{}', { status: 200 });
+        },
+      },
+    );
+    expect(secondPost).toBe(false);
+  });
+
+  it('auto-detects frameworks, default migration dirs, comment modes, diff lines, and table-stats', async () => {
+    expect(parseCommentMode({})).toBe('off');
+    expect(parseCommentMode({ INPUT_COMMENT: 'true' })).toBe('always');
+    expect(parseCommentMode({ INPUT_COMMENT: 'on-findings' })).toBe('on-findings');
+    expect(() => parseCommentMode({ INPUT_COMMENT: 'bogus' })).toThrow(/Invalid comment mode/);
+
+    expect(collapseRewritesInMarkdown('**Safer approach:**\n\n```sql\nSELECT 1;\n```')).toContain('<details>');
+    expect([...parseAddedDiffLines('@@ -1,2 +10,3 @@\n ctx\n-old\n+new\n+new2')]).toEqual([10, 11, 12]);
+
+    const prismaExists = async (p: string) => p.endsWith('prisma/schema.prisma') || p.endsWith('prisma\\schema.prisma');
+    expect(await detectFramework('/repo', prismaExists)).toBe('prisma');
+    const supabaseExists = async (p: string) => p.endsWith('supabase/config.toml') || p.endsWith('supabase\\config.toml');
+    expect(await detectFramework('/repo', supabaseExists)).toBe('supabase');
+
+    const drizzleIsDir = async (p: string) => p.endsWith('drizzle');
+    expect(await detectDefaultMigrationPaths('/repo', 'drizzle', drizzleIsDir)).toEqual(['drizzle/**/*.sql']);
+    expect(await detectDefaultMigrationPaths('/repo', undefined, async () => false)).toEqual(['db/migrate/**/*.sql']);
+
+    const statsPath = join(workspace, 'action-table-stats.json');
+    await writeFile(statsPath, JSON.stringify({ orders: 10 }));
+    const res = await runWithEnv({
+      INPUT_PATH: 'db/migrate/005_idx.sql',
+      'INPUT_TABLE-STATS': 'action-table-stats.json',
+      'INPUT_FAIL-ON': 'high',
+    });
+    expect(res.exitCode).toBe(0);
   });
 });

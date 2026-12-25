@@ -10,7 +10,8 @@ inputs:
   path:
     description: >-
       Migration file, directory, or glob to check (newline- or comma-separated for multiple).
-      Defaults to db/migrate/**/*.sql, or all changed .sql files when changed-from is set.
+      When omitted, auto-detects common directories (prisma/migrations, drizzle, supabase/migrations,
+      db/migrate, db/migration, migrations) or checks all changed .sql files when changed-from is set.
     required: false
     default: ''
   fail-on:
@@ -29,6 +30,18 @@ inputs:
     description: >-
       Table size hint (small, medium, large, huge) used to escalate slow operations.
       Defaults to .locklint.json / policy, or medium.
+    required: false
+    default: ''
+  table-stats:
+    description: >-
+      Optional path to a JSON file mapping table names to approximate row counts or size hints
+      (small, medium, large, huge). Overrides table-size for matching tables with no DB connection.
+    required: false
+    default: ''
+  framework:
+    description: >-
+      Migration framework for transaction-aware rules and default paths: auto, prisma, drizzle,
+      supabase, flyway, rails, or none. Defaults to empty (or .locklint.json).
     required: false
     default: ''
   config:
@@ -76,9 +89,30 @@ inputs:
     required: false
     default: 'true'
   comment:
-    description: 'Post or update a sticky Markdown report comment on the pull request (true or false). Needs pull-requests: write.'
+    description: >-
+      Sticky PR comment mode: false (default), on-findings (quiet on clean PRs, updates an
+      existing comment to all-clear when resolved), or true/always (always comment).
+      Needs pull-requests: write.
     required: false
     default: 'false'
+  suggest-fixes:
+    description: >-
+      Post 1-click GitHub PR review suggestion blocks for safe single-line fixes
+      (true or false, default false). Needs pull-requests: write.
+    required: false
+    default: 'false'
+  playground-links:
+    description: >-
+      Include pre-loaded LockLint browser playground links in PR comments for migrations <= 8 KB
+      (true or false, default false; opt-in for privacy).
+    required: false
+    default: 'false'
+  collapsible-rewrites:
+    description: >-
+      Wrap generated SQL rewrites in collapsible <details> blocks inside PR comments
+      (true or false, default true).
+    required: false
+    default: 'true'
   no-info:
     description: 'Hide informational findings (true or false).'
     required: false

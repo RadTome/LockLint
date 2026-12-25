@@ -1,6 +1,6 @@
 # GitHub Actions
 # Docs: https://github.com/RadToMe/LockLint
-# Uses the moving @v1 tag; pin an exact tag (e.g. @v1.0.3) or full commit SHA for immutable workflows.
+# Uses the moving @v1 tag; pin an exact tag (e.g. @v1.1.0) or full commit SHA for immutable workflows.
 name: Migration safety
 on:
   pull_request:
@@ -25,7 +25,9 @@ jobs:
           fail-on: high
           format: sarif
           output: locklint.sarif
-          comment: true
+          comment: on-findings
+          suggest-fixes: true
+          framework: auto
       - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:

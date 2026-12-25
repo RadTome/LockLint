@@ -1,8 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { analyzeSql } from '@locklint/engine';
-import type { AnalysisReport, PolicyConfig, RulePlugin, Severity, TableSizeHint } from '@locklint/engine';
+import { analyzeSql, parseSql } from '@locklint/engine';
+import type {
+  AnalysisReport,
+  MigrationFramework,
+  PolicyConfig,
+  RulePlugin,
+  Severity,
+  TableSizeHint,
+} from '@locklint/engine';
 import { parseBaseline, suppressionsFor } from './baseline.js';
 import type { BaselineFile } from './baseline.js';
 import { hasGlobChars, matchPattern } from './glob.js';
@@ -13,6 +20,7 @@ import {
   FORMATS,
   formatEmpty,
   formatReports,
+  FRAMEWORKS,
   githubAnnotations,
   guardPluginFindings,
   listChangedSql,
@@ -20,6 +28,7 @@ import {
   loadPlugins,
   mergeConfig,
   mergePolicy,
+  parseTableStats,
   SEVERITIES,
   SIZES,
   sqlSizeLimitError,
@@ -32,6 +41,28 @@ export const COMMENT_FOOTER =
 const DEFAULT_PATH = 'db/migrate/**/*.sql';
 const MAX_COMMENT_CHARS = 60_000;
 const MAX_SUMMARY_CHARS = 900_000;
+const MAX_PLAYGROUND_BYTES = 8 * 1024;
+const MAX_PR_SUGGESTIONS = 30;
+const PLAYGROUND_URL = 'https://radtome.github.io/LockLint/analyzer';
+
+export type CommentMode = 'off' | 'always' | 'on-findings';
+
+const FRAMEWORK_DEFAULT_DIR: Record<MigrationFramework, string> = {
+  prisma: 'prisma/migrations',
+  drizzle: 'drizzle',
+  supabase: 'supabase/migrations',
+  flyway: 'db/migration',
+  rails: 'db/migrate',
+};
+
+const CANDIDATE_MIGRATION_DIRS = [
+  'prisma/migrations',
+  'drizzle',
+  'supabase/migrations',
+  'db/migrate',
+  'db/migration',
+  'migrations',
+] as const;
 
 export interface ActionIO {
   env?: NodeJS.ProcessEnv;
@@ -73,6 +104,158 @@ export function parseBoolInput(env: NodeJS.ProcessEnv, name: string, defaultValu
   if (raw === 'true' || raw === '1' || raw === 'yes') return true;
   if (raw === 'false' || raw === '0' || raw === 'no') return false;
   throw new Error(`Invalid boolean for input "${name}": "${raw}". Use true or false.`);
+}
+
+/** Parse the `comment` input: false/off, true/always, or on-findings. */
+export function parseCommentMode(env: NodeJS.ProcessEnv): CommentMode {
+  const raw = getInput(env, 'comment').toLowerCase();
+  if (!raw || raw === 'false' || raw === '0' || raw === 'no' || raw === 'off') return 'off';
+  if (raw === 'true' || raw === '1' || raw === 'yes' || raw === 'always') return 'always';
+  if (raw === 'on-findings') return 'on-findings';
+  throw new Error(`Invalid comment mode: "${raw}". Use false, true, always, or on-findings.`);
+}
+
+/**
+ * Wrap `**Safer approach:**` SQL blocks in collapsible `<details>` elements
+ * using a linear line-by-line state machine (no regex backtracking).
+ */
+export function collapseRewritesInMarkdown(markdown: string): string {
+  const lines = markdown.split('\n');
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    if (lines[i] === '**Safer approach:**') {
+      let j = i + 1;
+      while (j < lines.length && lines[j]!.trim() === '') j++;
+      if (j < lines.length && lines[j]!.trim().startsWith('```sql')) {
+        let end = j + 1;
+        while (end < lines.length && !lines[end]!.trim().startsWith('```')) end++;
+        if (end < lines.length) {
+          out.push('<details>');
+          out.push('<summary>Safer approach (generated SQL rewrite)</summary>');
+          out.push('');
+          for (let k = j; k <= end; k++) out.push(lines[k]!);
+          out.push('');
+          out.push('</details>');
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    out.push(lines[i]!);
+    i++;
+  }
+  return out.join('\n');
+}
+
+/** Encode a small migration into a client-side Playground share link (matching apps/web/src/lib/share.ts). */
+export function encodePlaygroundLink(
+  sql: string,
+  options: { pg: number; size: TableSizeHint; failOn: Severity | 'never'; includeInfo: boolean },
+): string | null {
+  if (Buffer.byteLength(sql, 'utf8') > MAX_PLAYGROUND_BYTES) return null;
+  const payload = {
+    v: 1,
+    sql,
+    pg: options.pg,
+    size: options.size,
+    failOn: options.failOn,
+    includeInfo: options.includeInfo,
+  };
+  const token = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return `${PLAYGROUND_URL}#s=${token}`;
+}
+
+async function defaultPathExists(path: string): Promise<boolean> {
+  try {
+    await fsStat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function defaultIsDir(path: string): Promise<boolean> {
+  try {
+    return (await fsStat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Auto-detect the migration framework from common config files in `workDir`. */
+export async function detectFramework(
+  workDir: string,
+  exists: (path: string) => Promise<boolean> = defaultPathExists,
+): Promise<MigrationFramework | undefined> {
+  if (await exists(resolve(workDir, 'prisma/schema.prisma'))) return 'prisma';
+  if (
+    (await exists(resolve(workDir, 'drizzle.config.ts'))) ||
+    (await exists(resolve(workDir, 'drizzle.config.js'))) ||
+    (await exists(resolve(workDir, 'drizzle.config.mjs')))
+  ) {
+    return 'drizzle';
+  }
+  if (await exists(resolve(workDir, 'supabase/config.toml'))) return 'supabase';
+  if (await exists(resolve(workDir, 'db/schema.rb'))) return 'rails';
+  return undefined;
+}
+
+/** Auto-detect existing migration directories when `path` is omitted (without `changed-from`). */
+export async function detectDefaultMigrationPaths(
+  workDir: string,
+  framework?: MigrationFramework,
+  isDir: (path: string) => Promise<boolean> = defaultIsDir,
+): Promise<string[]> {
+  const ordered = framework
+    ? [
+        FRAMEWORK_DEFAULT_DIR[framework],
+        ...CANDIDATE_MIGRATION_DIRS.filter((dir) => dir !== FRAMEWORK_DEFAULT_DIR[framework]),
+      ]
+    : [...CANDIDATE_MIGRATION_DIRS];
+
+  const found: string[] = [];
+  for (const dir of ordered) {
+    if (await isDir(resolve(workDir, dir))) {
+      found.push(`${dir}/**/*.sql`);
+    }
+  }
+  return found.length > 0 ? found : [DEFAULT_PATH];
+}
+
+/** Parse right-side line numbers present in a unified git diff hunk patch. */
+export function parseAddedDiffLines(patch: string | undefined): Set<number> {
+  const lines = new Set<number>();
+  if (!patch) return lines;
+  let rightLine = 0;
+  let inHunk = false;
+
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('@@')) {
+      const plusMatch = /\+(\d+)/.exec(line);
+      if (plusMatch?.[1]) {
+        rightLine = Number(plusMatch[1]);
+        inHunk = true;
+      } else {
+        inHunk = false;
+      }
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) {
+      lines.add(rightLine);
+      rightLine++;
+    } else if (line.startsWith('-')) {
+      // Deletion exists only on the left side.
+    } else if (line.startsWith('\\')) {
+      // "\ No newline at end of file"
+    } else {
+      lines.add(rightLine);
+      rightLine++;
+    }
+  }
+  return lines;
 }
 
 /** Split newline- or comma-separated path/plugin lists without mangling paths that exist literally. */
@@ -247,6 +430,150 @@ async function upsertPrComment(options: {
   }
 }
 
+interface PullFileEntry {
+  filename: string;
+  patch?: string;
+}
+
+interface PullReviewComment {
+  path?: string;
+  body?: string;
+}
+
+interface QueuedSuggestion {
+  path: string;
+  line: number;
+  side: 'RIGHT';
+  body: string;
+}
+
+function suggestionMarker(ruleId: string, line: number): string {
+  return `<!-- locklint-suggestion:${ruleId}:${line} -->`;
+}
+
+/**
+ * Post 1-click GitHub PR review suggestion blocks for safe single-line fixes
+ * whose lines appear in the PR diff. Deduplicates against existing review comments.
+ */
+export async function postPrSuggestions(options: {
+  apiUrl: string;
+  repository: string;
+  prNumber: number;
+  token: string;
+  results: FileReport[];
+  singleLineMap: Map<string, Set<number>>;
+  fetchImpl: typeof globalThis.fetch;
+  out: (text: string) => void;
+}): Promise<number> {
+  const { apiUrl, repository, prNumber, token, results, singleLineMap, fetchImpl, out } = options;
+  const base = apiUrl.replace(/\/$/, '');
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'User-Agent': 'locklint-action',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  // Pre-check whether any finding even has an inlineFix before hitting the API.
+  const hasCandidates = results.some(({ file, report }) => {
+    const allowedLines = singleLineMap.get(file);
+    return report.findings.some((f) => Boolean(f.inlineFix) && Boolean(allowedLines?.has(f.line)));
+  });
+  if (!hasCandidates) return 0;
+
+  // Fetch PR diff files (up to 10 pages / 1000 files).
+  const diffLinesByFile = new Map<string, Set<number>>();
+  let filesUrl: string | null = `${base}/repos/${repository}/pulls/${prNumber}/files?per_page=100`;
+  let pages = 0;
+  while (filesUrl && pages < 10) {
+    pages++;
+    const response = await fetchImpl(filesUrl, { headers });
+    if (!response.ok) {
+      out(
+        workflowCommand(
+          'warning',
+          response.status === 403
+            ? 'Could not list PR files for suggestions (HTTP 403). Grant "pull-requests: write" or disable suggest-fixes on fork PRs.'
+            : `Could not list PR files for suggestions (HTTP ${response.status}).`,
+        ),
+      );
+      return 0;
+    }
+    const entries = (await response.json()) as PullFileEntry[];
+    for (const entry of entries) {
+      diffLinesByFile.set(entry.filename, parseAddedDiffLines(entry.patch));
+    }
+    filesUrl = parseNextLink(response.headers.get('link'));
+  }
+
+  // Fetch existing review comments for deduplication.
+  const existingKeys = new Set<string>();
+  let commentsUrl: string | null = `${base}/repos/${repository}/pulls/${prNumber}/comments?per_page=100`;
+  pages = 0;
+  while (commentsUrl && pages < 10) {
+    pages++;
+    const response = await fetchImpl(commentsUrl, { headers });
+    if (!response.ok) break;
+    const existing = (await response.json()) as PullReviewComment[];
+    for (const item of existing) {
+      if (!item.path || !item.body) continue;
+      for (const match of item.body.matchAll(/<!-- locklint-suggestion:([A-Za-z0-9_-]+):(\d+) -->/g)) {
+        existingKeys.add(`${item.path}:${match[1]}:${match[2]}`);
+      }
+    }
+    commentsUrl = parseNextLink(response.headers.get('link'));
+  }
+
+  const comments: QueuedSuggestion[] = [];
+  for (const { file, report } of results) {
+    const diffLines = diffLinesByFile.get(file);
+    const singleLines = singleLineMap.get(file);
+    if (!diffLines || !singleLines) continue;
+    for (const finding of report.findings) {
+      if (comments.length >= MAX_PR_SUGGESTIONS) break;
+      if (!finding.inlineFix) continue;
+      if (!singleLines.has(finding.line) || !diffLines.has(finding.line)) continue;
+      const dedupeKey = `${file}:${finding.ruleId}:${finding.line}`;
+      if (existingKeys.has(dedupeKey)) continue;
+      existingKeys.add(dedupeKey);
+      comments.push({
+        path: file,
+        line: finding.line,
+        side: 'RIGHT',
+        body: [
+          suggestionMarker(finding.ruleId, finding.line),
+          `**LockLint (${finding.ruleId})**: ${finding.title}`,
+          '',
+          '```suggestion',
+          finding.inlineFix,
+          '```',
+        ].join('\n'),
+      });
+    }
+  }
+
+  if (comments.length === 0) return 0;
+
+  const writeResponse = await fetchImpl(`${base}/repos/${repository}/pulls/${prNumber}/reviews`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: 'COMMENT', comments }),
+  });
+
+  if (!writeResponse.ok) {
+    out(
+      workflowCommand(
+        'warning',
+        writeResponse.status === 403
+          ? 'Could not post PR suggestion review (HTTP 403). Grant "pull-requests: write" or disable suggest-fixes on fork PRs.'
+          : `Could not post PR suggestion review (HTTP ${writeResponse.status}).`,
+      ),
+    );
+    return 0;
+  }
+  return comments.length;
+}
+
 function toRepoRelative(absPath: string, workspaceRoot: string, workDir: string): string {
   const fromRoot = relative(workspaceRoot, absPath).replace(/\\/g, '/');
   if (fromRoot && !fromRoot.startsWith('..') && !isAbsolute(fromRoot)) return fromRoot;
@@ -322,7 +649,10 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
   let noConfig: boolean;
   let annotations: boolean;
   let summary: boolean;
-  let comment: boolean;
+  let commentMode: CommentMode;
+  let suggestFixes: boolean;
+  let playgroundLinks: boolean;
+  let collapsibleRewrites: boolean;
   let noInfo: boolean;
   let fix: boolean;
   let failOnEmpty: boolean;
@@ -330,7 +660,10 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     noConfig = parseBoolInput(env, 'no-config', false);
     annotations = parseBoolInput(env, 'annotations', true);
     summary = parseBoolInput(env, 'summary', true);
-    comment = parseBoolInput(env, 'comment', false);
+    commentMode = parseCommentMode(env);
+    suggestFixes = parseBoolInput(env, 'suggest-fixes', false);
+    playgroundLinks = parseBoolInput(env, 'playground-links', false);
+    collapsibleRewrites = parseBoolInput(env, 'collapsible-rewrites', true);
     noInfo = parseBoolInput(env, 'no-info', false);
     fix = parseBoolInput(env, 'fix', false);
     failOnEmpty = parseBoolInput(env, 'fail-on-empty', false);
@@ -342,6 +675,8 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
   const rawFailOn = getInput(env, 'fail-on');
   const rawPg = getInput(env, 'postgres-version');
   const rawSize = getInput(env, 'table-size');
+  const rawTableStats = getInput(env, 'table-stats');
+  const rawFramework = getInput(env, 'framework').toLowerCase();
   const rawConfig = getInput(env, 'config');
   const rawPolicy = getInput(env, 'policy');
   const rawBaseline = getInput(env, 'baseline');
@@ -380,6 +715,15 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
       return failUsage(`Invalid table-size "${rawSize}". Use one of: ${SIZES.join(', ')}.`);
     }
     size = rawSize as TableSizeHint;
+  }
+
+  if (
+    rawFramework &&
+    rawFramework !== 'auto' &&
+    rawFramework !== 'none' &&
+    !FRAMEWORKS.includes(rawFramework as MigrationFramework)
+  ) {
+    return failUsage(`Invalid framework "${rawFramework}". Use one of: auto, none, ${FRAMEWORKS.join(', ')}.`);
   }
 
   const workspaceRoot = resolve(env.GITHUB_WORKSPACE || io.cwd || process.cwd());
@@ -427,11 +771,36 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     failOn: config.failOn,
     postgresVersion: config.postgresVersion,
     tableSizeHint: config.tableSizeHint,
+    ...(config.tableStats ? { tableStats: { ...config.tableStats } } : {}),
+    ...(config.framework ? { framework: config.framework } : {}),
     rules: config.rules ? { ...config.rules } : undefined,
   };
+  if (rawTableStats) {
+    let statsPath = resolve(workDir, rawTableStats);
+    let text = await tryRead(statsPath);
+    if (text === null && workDir !== workspaceRoot) {
+      statsPath = resolve(workspaceRoot, rawTableStats);
+      text = await tryRead(statsPath);
+    }
+    if (text === null) return failUsage(`Could not read table-stats file: ${rawTableStats}`);
+    try {
+      const parsedStats = parseTableStats(text, rawTableStats);
+      basePolicy.tableStats = { ...(basePolicy.tableStats ?? {}), ...parsedStats };
+    } catch (error) {
+      return failUsage((error as Error).message);
+    }
+  }
   if (failOn) basePolicy.failOn = failOn;
   if (pg) basePolicy.postgresVersion = pg;
   if (size) basePolicy.tableSizeHint = size;
+  if (rawFramework === 'auto') {
+    const detected = await detectFramework(workDir);
+    if (detected) basePolicy.framework = detected;
+  } else if (rawFramework === 'none') {
+    basePolicy.framework = undefined;
+  } else if (rawFramework) {
+    basePolicy.framework = rawFramework as MigrationFramework;
+  }
 
   const eventPayload = await readEventPayload(env, read);
 
@@ -459,7 +828,12 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
   }
 
   const parsedPaths = await parseListInput(rawPath, workDir);
-  const targetInputs = parsedPaths.length > 0 ? parsedPaths : effectiveChangedFrom ? [] : [DEFAULT_PATH];
+  const targetInputs =
+    parsedPaths.length > 0
+      ? parsedPaths
+      : effectiveChangedFrom
+        ? []
+        : await detectDefaultMigrationPaths(workDir, basePolicy.framework);
 
   let matchedLocalFiles: string[];
   if (effectiveChangedFrom) {
@@ -565,8 +939,8 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     } catch (error) {
       return failUsage(`Could not write report output: ${(error as Error).message}`);
     }
-    if (comment) {
-      await safeUpsertComment(`${COMMENT_MARKER}\n${emptyMarkdown}`, true);
+    if (commentMode !== 'off') {
+      await safeUpsertComment(`${COMMENT_MARKER}\n${emptyMarkdown}${COMMENT_FOOTER}`, true);
     }
 
     const outputs = {
@@ -621,6 +995,8 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
 
   // Single-pass analysis across every matched migration file.
   const results: FileReport[] = [];
+  const fileSql = new Map<string, string>();
+  const singleLineMap = new Map<string, Set<number>>();
   for (const { absPath, localRel, repoRel } of candidates) {
     let sql: string;
     try {
@@ -664,6 +1040,16 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
       return failUsage(pluginIssues[0]!);
     }
     results.push({ file: repoRel, report });
+    if (playgroundLinks) fileSql.set(repoRel, sql);
+    if (suggestFixes) {
+      const singleLines = new Set<number>();
+      for (const stmt of parseSql(sql)) {
+        if (stmt.startLine === stmt.endLine && !stmt.raw.includes('\n') && !stmt.raw.includes('\r')) {
+          singleLines.add(stmt.startLine);
+        }
+      }
+      singleLineMap.set(repoRel, singleLines);
+    }
   }
 
   const totalFindings = results.reduce((sum, { report }) => sum + report.findings.length, 0);
@@ -705,12 +1091,63 @@ export async function runAction(io: ActionIO = {}): Promise<ActionResult> {
     }
   }
 
-  if (comment) {
-    const truncatedBody = truncateMarkdown(
-      `${COMMENT_MARKER}\n${markdownReport}`,
-      MAX_COMMENT_CHARS - COMMENT_FOOTER.length,
-    );
-    await safeUpsertComment(`${truncatedBody}${COMMENT_FOOTER}`, false);
+  if (commentMode !== 'off') {
+    if (commentMode === 'on-findings' && totalFindings === 0) {
+      const allClearBody = `# LockLint report\n\nAll clear — 0 findings across ${results.length} checked file${results.length === 1 ? '' : 's'}.`;
+      await safeUpsertComment(`${COMMENT_MARKER}\n${allClearBody}${COMMENT_FOOTER}`, true);
+    } else {
+      let commentMarkdown = collapsibleRewrites
+        ? collapseRewritesInMarkdown(markdownReport)
+        : markdownReport;
+      if (playgroundLinks) {
+        const linkOptions = {
+          pg: basePolicy.postgresVersion ?? 15,
+          size: basePolicy.tableSizeHint ?? 'medium',
+          failOn: basePolicy.failOn ?? 'high',
+          includeInfo: !noInfo,
+        };
+        const targetFiles =
+          results.length === 1 || totalFindings === 0
+            ? results
+            : results.filter(({ report }) => report.findings.length > 0);
+        const links: string[] = [];
+        for (const { file } of targetFiles) {
+          const sql = fileSql.get(file);
+          if (!sql) continue;
+          const url = encodePlaygroundLink(sql, linkOptions);
+          if (url) links.push(`- [Open \`${file}\` in Playground →](${url})`);
+        }
+        if (links.length > 0) {
+          commentMarkdown += `\n\n**Try locally:**\n${links.join('\n')}`;
+        }
+      }
+      const truncatedBody = truncateMarkdown(
+        `${COMMENT_MARKER}\n${commentMarkdown}`,
+        MAX_COMMENT_CHARS - COMMENT_FOOTER.length,
+      );
+      await safeUpsertComment(`${truncatedBody}${COMMENT_FOOTER}`, false);
+    }
+  }
+
+  if (suggestFixes && prNumber && repository) {
+    if (!token) {
+      out(workflowCommand('warning', 'Cannot post PR suggestions: github-token is empty.'));
+    } else {
+      try {
+        await postPrSuggestions({
+          apiUrl,
+          repository,
+          prNumber,
+          token,
+          results,
+          singleLineMap,
+          fetchImpl,
+          out,
+        });
+      } catch (error) {
+        out(workflowCommand('warning', `Could not post PR suggestions: ${(error as Error).message}`));
+      }
+    }
   }
 
   const outputs = {

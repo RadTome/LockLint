@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { getRule, RULES, RULE_BY_ID, SEVERITIES } from '@locklint/engine';
 
 describe('rule catalog integrity', () => {
-  it('contains 34 rules with unique ids and slugs', () => {
-    expect(RULES).toHaveLength(34);
-    expect(new Set(RULES.map((r) => r.id)).size).toBe(34);
-    expect(new Set(RULES.map((r) => r.slug)).size).toBe(34);
+  it('contains 37 rules with unique ids and slugs', () => {
+    expect(RULES).toHaveLength(37);
+    expect(new Set(RULES.map((r) => r.id)).size).toBe(37);
+    expect(new Set(RULES.map((r) => r.slug)).size).toBe(37);
   });
 
   it('has valid, fully documented metadata', () => {
@@ -23,7 +23,7 @@ describe('rule catalog integrity', () => {
   });
 
   it('indexes every rule by id', () => {
-    expect(RULE_BY_ID.size).toBe(34);
+    expect(RULE_BY_ID.size).toBe(37);
     expect(getRule('MS001').slug).toBe('add-column-not-null');
     expect(() => getRule('MS999')).toThrow('Unknown rule');
   });

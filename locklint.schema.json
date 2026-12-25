@@ -27,8 +27,22 @@
       "enum": ["small", "medium", "large", "huge"],
       "default": "medium"
     },
+    "tableStats": {
+      "description": "Optional per-table approximate row counts or size hints (overrides tableSizeHint for matching tables; no database connection required).",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "number", "minimum": 0 },
+          { "enum": ["small", "medium", "large", "huge"] }
+        ]
+      }
+    },
+    "framework": {
+      "description": "Optional migration framework for transaction-aware rules (e.g. prisma, drizzle, supabase, flyway, rails).",
+      "enum": ["prisma", "drizzle", "supabase", "flyway", "rails"]
+    },
     "rules": {
-      "description": "Per-rule overrides (built-in MS001-MS034 or custom plugin rule IDs): off hides a rule, warn keeps it visible but never fails, error always fails.",
+      "description": "Per-rule overrides (built-in MS001-MS037 or custom plugin rule IDs): off hides a rule, warn keeps it visible but never fails, error always fails.",
       "type": "object",
       "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
       "additionalProperties": { "enum": ["off", "warn", "error"] }
@@ -67,6 +81,16 @@
           "failOn": { "enum": ["critical", "high", "medium", "low", "info", "never"] },
           "postgresVersion": { "type": "integer", "minimum": 9, "maximum": 18 },
           "tableSizeHint": { "enum": ["small", "medium", "large", "huge"] },
+          "tableStats": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "number", "minimum": 0 },
+                { "enum": ["small", "medium", "large", "huge"] }
+              ]
+            }
+          },
+          "framework": { "enum": ["prisma", "drizzle", "supabase", "flyway", "rails"] },
           "rules": {
             "type": "object",
             "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },

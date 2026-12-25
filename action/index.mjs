@@ -647,6 +647,72 @@ CREATE UNLOGGED TABLE events_new (LIKE events INCLUDING ALL);
 			"alter table set logged lock",
 			"unlogged table migration"
 		]
+	},
+	{
+		id: "MS035",
+		slug: "rls-enabled-without-policy",
+		title: "ENABLE ROW LEVEL SECURITY without a policy",
+		severity: "high",
+		category: "compatibility",
+		summary: "Enabling Row Level Security without a matching CREATE POLICY blocks all non-owner reads and writes immediately.",
+		why: "In PostgreSQL (and Supabase), Row Level Security is default-deny. As soon as ENABLE ROW LEVEL SECURITY commits without any policy defined for the table, every query from application roles such as authenticated or anon returns zero rows for reads and fails inserts and updates until a policy exists.",
+		lock: "Brief SHARE UPDATE EXCLUSIVE or ACCESS EXCLUSIVE metadata lock; the real failure is immediate silent denial of traffic.",
+		badExample: "ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;",
+		goodExample: `ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "documents_select_own"
+  ON public.documents
+  FOR SELECT
+  TO authenticated
+  USING (auth.uid() = owner_id);`,
+		seoKeywords: [
+			"supabase enable row level security no policy",
+			"postgres rls default deny migration",
+			"enable rls blocks queries"
+		]
+	},
+	{
+		id: "MS036",
+		slug: "create-table-without-primary-key",
+		title: "CREATE TABLE without a PRIMARY KEY",
+		severity: "low",
+		category: "hygiene",
+		summary: "Tables without a primary key break logical replication updates/deletes and online rewrite tools like pg_repack.",
+		why: "Logical replication, CDC pipelines (Debezium, Supabase Realtime), and online maintenance tools such as pg_repack need a stable row identity to apply updates and deletes safely. Adding a primary key later on a populated table requires building a unique index and scanning every row.",
+		lock: "CREATE TABLE itself takes no conflicting lock, but fixing a missing primary key later requires an index build and metadata lock.",
+		badExample: `CREATE TABLE public.audit_events (
+  event_type text NOT NULL,
+  payload jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);`,
+		goodExample: `CREATE TABLE public.audit_events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_type text NOT NULL,
+  payload jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);`,
+		seoKeywords: [
+			"postgres create table without primary key",
+			"pg_repack requires primary key",
+			"logical replication missing primary key"
+		]
+	},
+	{
+		id: "MS037",
+		slug: "unbounded-lock-timeout",
+		title: "Unbounded or excessive lock_timeout",
+		severity: "medium",
+		category: "locking",
+		summary: "Setting lock_timeout to 0 disables lock-wait protection, and values above 30s still allow long query queues to pile up.",
+		why: "When a DDL migration waits for a strong lock, every incoming query that touches the table queues behind it. Setting lock_timeout = 0 waits forever, and setting it to minutes defeats the safety valve: connection pools saturate and the database appears down long before the migration aborts.",
+		lock: "Does not take a lock itself, but removes the guard that bounds lock-queue outages.",
+		badExample: "SET lock_timeout = '0';\nALTER TABLE orders ADD COLUMN status text;",
+		goodExample: "SET lock_timeout = '5s';\nALTER TABLE orders ADD COLUMN status text;",
+		seoKeywords: [
+			"postgres lock_timeout 0 migration",
+			"postgres excessive lock_timeout",
+			"lock queue timeout best practice"
+		]
 	}
 ].map((rule) => [rule.id, rule]));
 function getRule(id) {
@@ -1830,6 +1896,17 @@ function parseAlterTable(statement) {
 			});
 			continue;
 		}
+		if (/^enable\s+row\s+level\s+security\b/i.test(lower)) {
+			operations.push({
+				...base,
+				kind: "alter_table_other",
+				details: {
+					...base.details,
+					enableRls: true
+				}
+			});
+			continue;
+		}
 		if (/^attach\s+partition\b/i.test(lower)) {
 			operations.push({
 				...base,
@@ -1931,11 +2008,19 @@ function extractOperations(statement) {
 	if (/^create\s+(?:(?:(?:global|local)\s+)?(?:temp(?:orary)?|unlogged)\s+)?table\b/.test(lower)) {
 		const code = codeOnly(sql);
 		const createAs = /\bas\s+select\b/i.test(code) || /\bas\s+table\b/i.test(code);
+		const isTemp = /^create\s+(?:(?:global|local)\s+)?temp(?:orary)?\s+table\b/i.test(lower);
+		const isPartitionOf = /\bpartition\s+of\b/i.test(code);
+		const isLike = /\blike\s+/i.test(code);
+		const hasPrimaryKey = /\bprimary\s+key\b/i.test(code);
 		return [{
 			...base,
 			kind: "create_table",
 			table: statement.objectName,
-			details: { createTableAs: createAs }
+			details: {
+				createTableAs: createAs,
+				hasPrimaryKey,
+				skipPkCheck: isTemp || createAs || isPartitionOf || isLike
+			}
 		}];
 	}
 	if (/^drop\s+table\b/.test(lower)) return [{
@@ -2075,12 +2160,80 @@ function getLockInfo(operation) {
 		default: return;
 	}
 }
-/** How many severity steps a table-size hint adds for slow operations. */
-function sizeEscalation(duration, hint) {
+var VALID_SIZE_HINTS = /* @__PURE__ */ new Set([
+	"small",
+	"medium",
+	"large",
+	"huge"
+]);
+/** Normalize a table identifier for case-insensitive lookup. */
+function normalizeTableKey(name) {
+	return name.trim().replace(/"/g, "").toLowerCase();
+}
+/** Convert an approximate row count (e.g. from pg_class.reltuples) into a TableSizeHint. */
+function rowCountToSizeHint(rows) {
+	if (rows < 1e4) return "small";
+	if (rows < 1e6) return "medium";
+	if (rows < 1e7) return "large";
+	return "huge";
+}
+/**
+* Resolve the effective table-size hint for a table, checking exact,
+* lowercased, and schema-stripped keys inside optional `tableStats`.
+*/
+function resolveTableSize(table, defaultHint, tableStats) {
+	if (!table || !tableStats) return {
+		hint: defaultHint,
+		fromStats: false
+	};
+	const exact = table.trim();
+	const normalized = normalizeTableKey(table);
+	const unqualified = normalized.includes(".") ? normalized.slice(normalized.lastIndexOf(".") + 1) : normalized;
+	const candidates = [
+		exact,
+		normalized,
+		unqualified
+	];
+	let matched;
+	for (const key of candidates) if (Object.prototype.hasOwnProperty.call(tableStats, key)) {
+		matched = tableStats[key];
+		break;
+	}
+	if (matched === void 0) for (const [key, value] of Object.entries(tableStats)) {
+		const k = normalizeTableKey(key);
+		const kUnq = k.includes(".") ? k.slice(k.lastIndexOf(".") + 1) : k;
+		if (k === normalized || kUnq === unqualified) {
+			matched = value;
+			break;
+		}
+	}
+	if (typeof matched === "string" && VALID_SIZE_HINTS.has(matched)) return {
+		hint: matched,
+		fromStats: true
+	};
+	if (typeof matched === "number" && Number.isFinite(matched) && matched >= 0) return {
+		hint: rowCountToSizeHint(matched),
+		fromStats: true,
+		rows: matched
+	};
+	return {
+		hint: defaultHint,
+		fromStats: false
+	};
+}
+/**
+* Signed severity shift for slow operations:
+* - huge -> +2 (escalate)
+* - large -> +1 (escalate)
+* - small from explicit tableStats -> -1 (de-escalate tiny tables)
+* - otherwise 0
+*/
+function sizeSeverityDelta(duration, hint, fromStats) {
 	if (!duration) return 0;
 	if (!(duration === "scan" || duration === "rewrite" || duration === "index_build")) return 0;
 	if (hint === "huge") return 2;
 	if (hint === "large") return 1;
+	if (hint === "small" && fromStats) return -1;
 	return 0;
 }
 // packages/engine/src/rewrites.ts
@@ -2392,14 +2545,87 @@ ${withSemicolon(op.raw)}`;
 		case "MS034": return `-- Create a new table with the desired persistence and copy in batches:
 CREATE ${op.details.setLogged === "unlogged" ? "UNLOGGED " : ""}TABLE ${tableNew} (LIKE ${table} INCLUDING ALL);
 -- Backfill in batches, then swap table names in a maintenance window.`;
+		case "MS035": return `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+
+-- Add policies matching your access rules (default-deny otherwise):
+CREATE POLICY "${safeIdent(tableName)}_select"
+  ON ${table}
+  FOR SELECT
+  TO authenticated
+  USING (<predicate>);`;
+		case "MS036": return `-- Add a primary key so logical replication and pg_repack can operate on ${table}:
+-- id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY`;
+		case "MS037": return "SET lock_timeout = '5s';";
+		default: return;
+	}
+}
+/**
+* Generate a safe, zero-placeholder single-line SQL replacement suitable for
+* 1-click GitHub Pull Request suggestion blocks. Returns undefined when a fix
+* requires manual choices, placeholders, or multiple statements.
+*/
+function buildInlineFix(ruleId, statementSql, options = {}) {
+	const trimmed = statementSql.trim();
+	if (!trimmed || trimmed.includes("\n") || trimmed.includes("\r")) return void 0;
+	const normalizedOriginal = withSemicolon(trimmed);
+	const pg = options.postgresVersion ?? 15;
+	switch (ruleId) {
+		case "MS005":
+		case "MS027": {
+			const candidate = addConcurrently(trimmed);
+			return candidate !== normalizedOriginal && !candidate.includes("<") ? candidate : void 0;
+		}
+		case "MS010": {
+			if (/\bconcurrently\b/i.test(trimmed)) return void 0;
+			const candidate = withSemicolon(trimmed.replace(/^(\s*drop\s+index)\s+/i, "$1 CONCURRENTLY "));
+			return candidate !== normalizedOriginal ? candidate : void 0;
+		}
+		case "MS018": {
+			if (pg < 12 || /\bconcurrently\b/i.test(trimmed)) return void 0;
+			const candidate = withSemicolon(trimmed.replace(/^(\s*reindex(?:\s+\([^)]*\))?\s+(?:index|table|schema|database|system))\s+/i, "$1 CONCURRENTLY "));
+			return candidate !== normalizedOriginal ? candidate : void 0;
+		}
+		case "MS037": return /^set\s+local\b/i.test(trimmed) ? "SET LOCAL lock_timeout = '5s';" : "SET lock_timeout = '5s';";
 		default: return;
 	}
 }
 // packages/engine/src/rules.ts
-function escalate(severity, steps) {
-	if (steps <= 0) return severity;
-	const index = SEVERITIES$1.indexOf(severity);
-	return SEVERITIES$1[Math.max(0, index - steps)] ?? severity;
+var TRANSACTIONAL_FRAMEWORKS = /* @__PURE__ */ new Set([
+	"prisma",
+	"drizzle",
+	"flyway",
+	"rails"
+]);
+var DISABLE_TX_RE = /prisma-migrate-disable-transaction|disable_ddl_transaction|flyway:executeInTransaction\s*=\s*false/i;
+var MAX_RECOMMENDED_LOCK_TIMEOUT_MS = 3e4;
+function tableKeys(name) {
+	if (!name) return [];
+	const full = normalizeTableKey(name);
+	const dot = full.lastIndexOf(".");
+	return dot === -1 ? [full] : [full, full.slice(dot + 1)];
+}
+function parseTimeoutMs(rawValue) {
+	let cleaned = rawValue.trim();
+	while (cleaned.endsWith(";")) cleaned = cleaned.slice(0, -1).trim();
+	if (cleaned.startsWith("'") && cleaned.endsWith("'") || cleaned.startsWith("\"") && cleaned.endsWith("\"")) cleaned = cleaned.slice(1, -1).trim();
+	const match = /^(\d+(?:\.\d+)?)\s*(ms|s|min|m|h|d)?$/i.exec(cleaned);
+	if (!match) return void 0;
+	const amount = Number(match[1]);
+	if (!Number.isFinite(amount)) return void 0;
+	const unit = (match[2] ?? "ms").toLowerCase();
+	if (unit === "ms") return amount;
+	if (unit === "s") return amount * 1e3;
+	if (unit === "min" || unit === "m") return amount * 6e4;
+	if (unit === "h") return amount * 36e5;
+	if (unit === "d") return amount * 864e5;
+}
+function frameworkTxHint(framework) {
+	if (!framework) return "";
+	if (framework === "prisma") return " Prisma runs each migration in a transaction by default; split it into its own migration or add \"-- prisma-migrate-disable-transaction\".";
+	if (framework === "rails") return " Rails runs migrations inside a transaction by default; add \"disable_ddl_transaction!\".";
+	if (framework === "flyway") return " Flyway wraps migrations in a transaction by default; move it to a non-transactional migration or set flyway:executeInTransaction=false.";
+	if (framework === "drizzle") return " Drizzle wraps SQL migrations in a transaction by default; run concurrent index operations outside the migration transaction.";
+	return "";
 }
 function describeTarget(op) {
 	if (op.table && op.column) return `${op.table}.${op.column}`;
@@ -2412,18 +2638,35 @@ function describeTarget(op) {
 * overlapping heuristics cannot inflate the score.
 */
 function evaluateRules(context) {
-	const { operations, statements, tableSizeHint, postgresVersion, options } = context;
+	const { operations, statements, tableSizeHint, tableStats, framework, rawSql, postgresVersion, options } = context;
 	const findings = [];
 	const seen = /* @__PURE__ */ new Set();
 	const statementSeen = /* @__PURE__ */ new Set();
+	const hasDisableTxDirective = rawSql !== void 0 && DISABLE_TX_RE.test(rawSql) || statements.some((s) => DISABLE_TX_RE.test(s.raw)) || operations.some((op) => DISABLE_TX_RE.test(op.raw));
+	const isImplicitlyTransactional = Boolean(framework && TRANSACTIONAL_FRAMEWORKS.has(framework) && !hasDisableTxDirective);
+	const policyTables = /* @__PURE__ */ new Set();
+	for (const statement of statements) {
+		const policyMatch = /^create\s+policy\b[\s\S]+?\bon\s+(?:only\s+)?((?:"(?:[^"]|"")+"|[\w$]+)(?:\.(?:"(?:[^"]|"")+"|[\w$]+))?)/i.exec(statement.normalized);
+		if (policyMatch?.[1]) for (const key of tableKeys(policyMatch[1])) policyTables.add(key);
+	}
+	const createdTables = /* @__PURE__ */ new Set();
+	const isCreatedInMigration = (name) => tableKeys(name).some((key) => createdTables.has(key));
 	const add = (ruleId, op, message, overrides = {}) => {
 		const key = `${ruleId}:${op.statementIndex}:${op.raw}`;
 		if (seen.has(key)) return;
 		seen.add(key);
 		const rule = getRule(ruleId);
 		const lock = getLockInfo(op);
-		const severity = overrides.severity ?? escalate(rule.severity, sizeEscalation(lock?.duration, tableSizeHint));
-		const sizeNote = lock && sizeEscalation(lock.duration, tableSizeHint) > 0 ? ` You marked the table as ${tableSizeHint}, so expect this to take substantially longer.` : "";
+		const resolved = resolveTableSize(op.table, tableSizeHint, tableStats);
+		const delta = sizeSeverityDelta(lock?.duration, resolved.hint, resolved.fromStats);
+		const baseSeverity = overrides.severity ?? rule.severity;
+		const baseIndex = SEVERITIES$1.indexOf(baseSeverity);
+		const severity = overrides.severity !== void 0 ? overrides.severity : SEVERITIES$1[Math.max(0, Math.min(SEVERITIES$1.length - 1, baseIndex - delta))] ?? baseSeverity;
+		let sizeNote = "";
+		if (overrides.severity === void 0 && delta > 0) sizeNote = resolved.rows !== void 0 ? ` Table ${op.table ?? ""} has ~${resolved.rows.toLocaleString()} rows (${resolved.hint}) in tableStats, so expect this to take substantially longer.` : ` You marked the table as ${resolved.hint}, so expect this to take substantially longer.`;
+		else if (overrides.severity === void 0 && delta < 0) sizeNote = resolved.rows !== void 0 ? ` Table ${op.table ?? ""} has ~${resolved.rows.toLocaleString()} rows (small) in tableStats, so severity was reduced.` : ` Table ${op.table ?? ""} is marked small in tableStats, so severity was reduced.`;
+		const statementRaw = statements[op.statementIndex]?.raw ?? op.raw;
+		const inlineFix = overrides.inlineFix !== void 0 ? overrides.inlineFix : buildInlineFix(ruleId, statementRaw, { postgresVersion });
 		findings.push({
 			ruleId,
 			severity,
@@ -2437,90 +2680,124 @@ function evaluateRules(context) {
 			lock,
 			suggestion: overrides.suggestion ?? rule.summary,
 			rewrite: overrides.rewrite ?? buildRewrite(ruleId, op, { postgresVersion }),
+			...inlineFix !== void 0 ? { inlineFix } : {},
 			docsSlug: rule.slug
 		});
 	};
-	for (const op of operations) switch (op.kind) {
-		case "add_column":
-			if (op.details.volatileDefault) add("MS002", op, `Adding ${describeTarget(op)} with a volatile default rewrites the entire table while holding ACCESS EXCLUSIVE.`);
-			else if (op.details.notNull && !op.details.hasDefault) add("MS001", op, `Adding ${describeTarget(op)} as NOT NULL without a default forces a full-table check under ACCESS EXCLUSIVE.`);
-			else if (op.details.notNull && op.details.hasDefault) {
-				const severity = postgresVersion < 11 ? "critical" : "info";
-				add("MS024", op, postgresVersion < 11 ? `Postgres ${postgresVersion} rewrites the table for ${describeTarget(op)} because NOT NULL with a default is added in one step.` : `Postgres 11+ can add ${describeTarget(op)} with a constant default without a rewrite, but it still takes a brief ACCESS EXCLUSIVE lock.`, { severity });
+	for (const op of operations) {
+		const newTable = isCreatedInMigration(op.table);
+		const txActive = op.inTransaction || isImplicitlyTransactional;
+		const txNote = !op.inTransaction && isImplicitlyTransactional ? frameworkTxHint(framework) : "";
+		switch (op.kind) {
+			case "add_column":
+				if (newTable) break;
+				if (op.details.volatileDefault) add("MS002", op, `Adding ${describeTarget(op)} with a volatile default rewrites the entire table while holding ACCESS EXCLUSIVE.`);
+				else if (op.details.notNull && !op.details.hasDefault) add("MS001", op, `Adding ${describeTarget(op)} as NOT NULL without a default forces a full-table check under ACCESS EXCLUSIVE.`);
+				else if (op.details.notNull && op.details.hasDefault) {
+					const severity = postgresVersion < 11 ? "critical" : "info";
+					add("MS024", op, postgresVersion < 11 ? `Postgres ${postgresVersion} rewrites the table for ${describeTarget(op)} because NOT NULL with a default is added in one step.` : `Postgres 11+ can add ${describeTarget(op)} with a constant default without a rewrite, but it still takes a brief ACCESS EXCLUSIVE lock.`, { severity });
+				}
+				if (op.details.generated || op.details.identity) add("MS021", op, `Adding generated/identity column ${describeTarget(op)} can rewrite every existing row under ACCESS EXCLUSIVE.`);
+				break;
+			case "alter_type": {
+				if (newTable) break;
+				const toType = (op.details.toType ?? "").toLowerCase();
+				const maybeSafe = !op.details.hasWhere && /^(text|varchar(\s*\(\s*\d+\s*\))?)$/.test(toType.trim());
+				add("MS003", op, maybeSafe ? `Changing ${describeTarget(op)} to ${op.details.toType} may be metadata-only (e.g. varchar→text or a longer varchar), but widening to a narrower length or any other cast rewrites the table under ACCESS EXCLUSIVE. Verify the source type first.` : `Changing ${describeTarget(op)} to ${op.details.toType ?? "a new type"} usually requires a full table rewrite under ACCESS EXCLUSIVE.`, { severity: maybeSafe ? "medium" : "critical" });
+				break;
 			}
-			if (op.details.generated || op.details.identity) add("MS021", op, `Adding generated/identity column ${describeTarget(op)} can rewrite every existing row under ACCESS EXCLUSIVE.`);
-			break;
-		case "alter_type": {
-			const toType = (op.details.toType ?? "").toLowerCase();
-			const maybeSafe = !op.details.hasWhere && /^(text|varchar(\s*\(\s*\d+\s*\))?)$/.test(toType.trim());
-			add("MS003", op, maybeSafe ? `Changing ${describeTarget(op)} to ${op.details.toType} may be metadata-only (e.g. varchar→text or a longer varchar), but widening to a narrower length or any other cast rewrites the table under ACCESS EXCLUSIVE. Verify the source type first.` : `Changing ${describeTarget(op)} to ${op.details.toType ?? "a new type"} usually requires a full table rewrite under ACCESS EXCLUSIVE.`, { severity: maybeSafe ? "medium" : "critical" });
-			break;
-		}
-		case "set_not_null":
-			add("MS004", op, `SET NOT NULL on ${describeTarget(op)} scans the whole table under ACCESS EXCLUSIVE unless a validated CHECK already proves there are no NULLs.`);
-			break;
-		case "add_constraint":
-			if (op.details.usingIndex) break;
-			if (op.details.constraintType === "foreign_key" && !op.details.notValid) add("MS007", op, `Adding a foreign key on ${describeTarget(op)} validates existing rows while blocking writes to the table.`);
-			else if (op.details.constraintType === "check" && !op.details.notValid) add("MS008", op, `Adding a CHECK constraint on ${describeTarget(op)} scans every row while blocking writes.`);
-			else if ((op.details.constraintType === "unique" || op.details.constraintType === "primary_key" || op.details.constraintType === "exclude") && !op.details.notValid) add("MS009", op, `Adding a ${op.details.constraintType?.replace("_", " ")} constraint on ${describeTarget(op)} builds an index under ACCESS EXCLUSIVE.`);
-			break;
-		case "validate_constraint":
-			add("MS022", op, `VALIDATE CONSTRAINT ${op.constraintName ?? ""} scans ${op.table ?? "the table"}; it does not block writes but can take a long time and conflicts with other DDL.`);
-			break;
-		case "drop_constraint":
-			add("MS028", op, `Dropping constraint ${op.constraintName ?? ""} on ${op.table ?? "the table"} is a brief lock, but remove it only after checking what relies on it.`);
-			break;
-		case "create_index":
-			if (op.details.concurrently && op.inTransaction) add("MS006", op, `CREATE INDEX CONCURRENTLY cannot run inside a transaction block. This migration will fail after partial work.`);
-			else if (!op.details.concurrently) add(op.details.unique ? "MS027" : "MS005", op, `${op.details.unique ? "CREATE UNIQUE INDEX" : "CREATE INDEX"} on ${describeTarget(op)} blocks writes for the entire index build.`);
-			break;
-		case "drop_index":
-			if (op.details.concurrently && op.inTransaction) add("MS006", op, "DROP INDEX CONCURRENTLY cannot run inside a transaction block.");
-			else if (!op.details.concurrently) add("MS010", op, `DROP INDEX without CONCURRENTLY takes ACCESS EXCLUSIVE on ${op.table ?? "the table"} while it waits for in-flight queries.`);
-			break;
-		case "rename":
-			add("MS011", op, `Renaming ${op.column ? `column ${op.column}` : "an object"} on ${op.table ?? "the table"} is instant in the database but breaks deployed code that still uses the old name.`);
-			break;
-		case "drop_column":
-			add("MS012", op, `Dropping column ${describeTarget(op)} deletes its data permanently and breaks any code still selecting it.`);
-			break;
-		case "drop_table":
-			add("MS013", op, `DROP TABLE ${op.table ?? ""} irreversibly destroys its data.`);
-			break;
-		case "truncate":
-			add("MS014", op, `TRUNCATE ${op.table ?? ""} deletes every row immediately and cannot be undone.`);
-			break;
-		case "dml": {
-			const isUpdateOrDelete = /^(update|delete)\b/i.test(op.raw);
-			if (isUpdateOrDelete && !op.details.hasWhere) add("MS017", op, `${/^update/i.test(op.raw) ? "UPDATE" : "DELETE"} without a WHERE clause touches every row in ${op.table ?? "the table"}.`);
-			else if (isUpdateOrDelete && op.details.hasWhere && !op.details.hasLimit) add("MS016", op, `A single ${/^update/i.test(op.raw) ? "UPDATE" : "DELETE"} on ${op.table ?? "the table"} can hold row locks and bloat the table for a long time; batch it.`);
-			else if (op.details.insertSelect) add("MS029", op, `INSERT … SELECT into ${op.table ?? "the table"} can run for a long time and hold locks while copying data.`);
-			break;
-		}
-		case "maintenance":
-			if (op.inTransaction && (op.details.vacuum || op.details.refreshMatview && op.details.concurrently)) add("MS006", op, `${op.details.vacuum ? "VACUUM" : "REFRESH MATERIALIZED VIEW CONCURRENTLY"} cannot run inside a transaction block; the migration fails after doing partial work.`);
-			if (op.details.vacuumFull || op.details.cluster) add("MS015", op, `${op.details.vacuumFull ? "VACUUM FULL" : "CLUSTER"} rewrites ${op.table ?? "the table"} under ACCESS EXCLUSIVE.`);
-			else if (op.details.refreshMatview) add("MS032", op, op.details.concurrently ? `REFRESH MATERIALIZED VIEW CONCURRENTLY still takes an EXCLUSIVE lock on ${op.table ?? "the view"} and scans it fully; it can run long on large views.` : `REFRESH MATERIALIZED VIEW takes ACCESS EXCLUSIVE on ${op.table ?? "the view"}: readers and writers wait for the entire refresh.`, op.details.concurrently ? { severity: "medium" } : {});
-			else if (/^reindex\b/i.test(op.raw)) {
-				if (op.details.concurrently && op.inTransaction) add("MS006", op, "REINDEX CONCURRENTLY cannot run inside a transaction block.");
-				else if (!op.details.concurrently) add("MS018", op, "REINDEX without CONCURRENTLY takes strong locks for the whole rebuild.");
+			case "set_not_null":
+				if (newTable) break;
+				add("MS004", op, `SET NOT NULL on ${describeTarget(op)} scans the whole table under ACCESS EXCLUSIVE unless a validated CHECK already proves there are no NULLs.`);
+				break;
+			case "add_constraint":
+				if (op.details.usingIndex) break;
+				if (op.details.constraintType === "foreign_key" && !op.details.notValid) {
+					if (newTable && isCreatedInMigration(op.details.referencingTable)) break;
+					add("MS007", op, `Adding a foreign key on ${describeTarget(op)} validates existing rows while blocking writes to the table.`);
+				} else if (op.details.constraintType === "check" && !op.details.notValid) {
+					if (newTable) break;
+					add("MS008", op, `Adding a CHECK constraint on ${describeTarget(op)} scans every row while blocking writes.`);
+				} else if ((op.details.constraintType === "unique" || op.details.constraintType === "primary_key" || op.details.constraintType === "exclude") && !op.details.notValid) {
+					if (newTable) break;
+					add("MS009", op, `Adding a ${op.details.constraintType?.replace("_", " ")} constraint on ${describeTarget(op)} builds an index under ACCESS EXCLUSIVE.`);
+				}
+				break;
+			case "validate_constraint":
+				if (newTable) break;
+				add("MS022", op, `VALIDATE CONSTRAINT ${op.constraintName ?? ""} scans ${op.table ?? "the table"}; it does not block writes but can take a long time and conflicts with other DDL.`);
+				break;
+			case "drop_constraint":
+				add("MS028", op, `Dropping constraint ${op.constraintName ?? ""} on ${op.table ?? "the table"} is a brief lock, but remove it only after checking what relies on it.`);
+				break;
+			case "create_index":
+				if (op.details.concurrently && txActive) add("MS006", op, `CREATE INDEX CONCURRENTLY cannot run inside a transaction block. This migration will fail after partial work.${txNote}`);
+				else if (!op.details.concurrently && !newTable) add(op.details.unique ? "MS027" : "MS005", op, `${op.details.unique ? "CREATE UNIQUE INDEX" : "CREATE INDEX"} on ${describeTarget(op)} blocks writes for the entire index build.`);
+				break;
+			case "drop_index":
+				if (op.details.concurrently && txActive) add("MS006", op, `DROP INDEX CONCURRENTLY cannot run inside a transaction block.${txNote}`);
+				else if (!op.details.concurrently) add("MS010", op, `DROP INDEX without CONCURRENTLY takes ACCESS EXCLUSIVE on ${op.table ?? "the table"} while it waits for in-flight queries.`);
+				break;
+			case "rename":
+				add("MS011", op, `Renaming ${op.column ? `column ${op.column}` : "an object"} on ${op.table ?? "the table"} is instant in the database but breaks deployed code that still uses the old name.`);
+				break;
+			case "drop_column":
+				add("MS012", op, `Dropping column ${describeTarget(op)} deletes its data permanently and breaks any code still selecting it.`);
+				break;
+			case "drop_table":
+				add("MS013", op, `DROP TABLE ${op.table ?? ""} irreversibly destroys its data.`);
+				break;
+			case "truncate":
+				add("MS014", op, `TRUNCATE ${op.table ?? ""} deletes every row immediately and cannot be undone.`);
+				break;
+			case "dml": {
+				const isUpdateOrDelete = /^(update|delete)\b/i.test(op.raw);
+				if (isUpdateOrDelete && !op.details.hasWhere) add("MS017", op, `${/^update/i.test(op.raw) ? "UPDATE" : "DELETE"} without a WHERE clause touches every row in ${op.table ?? "the table"}.`);
+				else if (isUpdateOrDelete && op.details.hasWhere && !op.details.hasLimit) add("MS016", op, `A single ${/^update/i.test(op.raw) ? "UPDATE" : "DELETE"} on ${op.table ?? "the table"} can hold row locks and bloat the table for a long time; batch it.`);
+				else if (op.details.insertSelect) add("MS029", op, `INSERT … SELECT into ${op.table ?? "the table"} can run for a long time and hold locks while copying data.`);
+				break;
 			}
-			break;
-		case "create_table":
-			if (op.details.createTableAs) add("MS029", op, `CREATE TABLE AS SELECT can copy a large result set and hold locks for a long time.`);
-			break;
-		case "create_extension":
-			add("MS026", op, `CREATE EXTENSION may create objects, require privileges, or need server configuration. Confirm provider support first.`);
-			break;
-		case "attach_partition":
-			if (op.details.detachConcurrently && op.inTransaction) add("MS006", op, "DETACH PARTITION CONCURRENTLY cannot run inside a transaction block.");
-			else if (!op.details.detachConcurrently) add("MS025", op, `${op.details.detachPartition ? "DETACH" : "ATTACH"} PARTITION takes strong locks on the parent and partition.`);
-			break;
-		case "alter_table_other":
-			if (op.details.explicitLock) add("MS031", op, `LOCK TABLE IN ${op.details.explicitLock} MODE waits behind every conflicting query and blocks everything queued behind it until the transaction ends.`);
-			if (op.details.setLogged) add("MS034", op, `ALTER TABLE ... SET ${op.details.setLogged.toUpperCase()} rewrites ${op.table ?? "the table"} and every index under ACCESS EXCLUSIVE.`);
-			if (op.details.setTablespace) add("MS023", op, `SET TABLESPACE physically moves ${op.table ?? "the table"} under ACCESS EXCLUSIVE.`);
+			case "maintenance":
+				if (txActive && (op.details.vacuum || op.details.refreshMatview && op.details.concurrently)) add("MS006", op, `${op.details.vacuum ? "VACUUM" : "REFRESH MATERIALIZED VIEW CONCURRENTLY"} cannot run inside a transaction block; the migration fails after doing partial work.${txNote}`);
+				if (op.details.vacuumFull || op.details.cluster) add("MS015", op, `${op.details.vacuumFull ? "VACUUM FULL" : "CLUSTER"} rewrites ${op.table ?? "the table"} under ACCESS EXCLUSIVE.`);
+				else if (op.details.refreshMatview) add("MS032", op, op.details.concurrently ? `REFRESH MATERIALIZED VIEW CONCURRENTLY still takes an EXCLUSIVE lock on ${op.table ?? "the view"} and scans it fully; it can run long on large views.` : `REFRESH MATERIALIZED VIEW takes ACCESS EXCLUSIVE on ${op.table ?? "the view"}: readers and writers wait for the entire refresh.`, op.details.concurrently ? { severity: "medium" } : {});
+				else if (/^reindex\b/i.test(op.raw)) {
+					if (op.details.concurrently && txActive) add("MS006", op, `REINDEX CONCURRENTLY cannot run inside a transaction block.${txNote}`);
+					else if (!op.details.concurrently) add("MS018", op, "REINDEX without CONCURRENTLY takes strong locks for the whole rebuild.");
+				}
+				break;
+			case "create_table":
+				if (op.details.createTableAs) add("MS029", op, `CREATE TABLE AS SELECT can copy a large result set and hold locks for a long time.`);
+				else for (const key of tableKeys(op.table)) createdTables.add(key);
+				if (!op.details.skipPkCheck && !op.details.hasPrimaryKey) add("MS036", op, `Table ${op.table ?? ""} is created without a PRIMARY KEY; logical replication updates/deletes and tools like pg_repack require one.`);
+				break;
+			case "create_extension":
+				add("MS026", op, `CREATE EXTENSION may create objects, require privileges, or need server configuration. Confirm provider support first.`);
+				break;
+			case "attach_partition":
+				if (op.details.detachConcurrently && txActive) add("MS006", op, `DETACH PARTITION CONCURRENTLY cannot run inside a transaction block.${txNote}`);
+				else if (!op.details.detachConcurrently) add("MS025", op, `${op.details.detachPartition ? "DETACH" : "ATTACH"} PARTITION takes strong locks on the parent and partition.`);
+				break;
+			case "alter_table_other":
+				if (op.details.explicitLock) add("MS031", op, `LOCK TABLE IN ${op.details.explicitLock} MODE waits behind every conflicting query and blocks everything queued behind it until the transaction ends.`);
+				if (op.details.setLogged) add("MS034", op, `ALTER TABLE ... SET ${op.details.setLogged.toUpperCase()} rewrites ${op.table ?? "the table"} and every index under ACCESS EXCLUSIVE.`);
+				if (op.details.setTablespace) add("MS023", op, `SET TABLESPACE physically moves ${op.table ?? "the table"} under ACCESS EXCLUSIVE.`);
+				if (op.details.enableRls && !tableKeys(op.table).some((key) => policyTables.has(key))) add("MS035", op, `Row Level Security is enabled on ${op.table ?? "the table"} with no CREATE POLICY in this migration; non-owner reads and writes will be blocked immediately.`);
+		}
+	}
+	for (const statement of statements) {
+		const match = /^set\s+(?:local\s+)?lock_timeout\s*(?:=|to)\s*(.+)$/i.exec(statement.normalized);
+		if (!match?.[1]) continue;
+		const ms = parseTimeoutMs(match[1]);
+		if (ms === void 0) continue;
+		if (ms === 0 || ms > MAX_RECOMMENDED_LOCK_TIMEOUT_MS) add("MS037", {
+			statementIndex: statement.index,
+			line: statement.startLine,
+			kind: "other",
+			raw: statement.raw,
+			inTransaction: statement.inTransaction,
+			details: {}
+		}, ms === 0 ? "Setting lock_timeout to 0 disables lock-wait protection; this migration can wait indefinitely and pile up queries behind it." : `lock_timeout (${match[1].trim()}) exceeds 30s, leaving a long window for queries to queue behind this migration.`);
 	}
 	const hasLockTimeout = statements.some((s) => /\bset\s+(?:local\s+)?lock_timeout\b/i.test(s.normalized));
 	const dangerous = findings.find((f) => f.lock?.blocksWrites && (f.severity === "critical" || f.severity === "high"));
@@ -2781,7 +3058,9 @@ function normalizePolicy(options = {}) {
 		failOn: policy.failOn ?? "high",
 		rules: { ...policy.rules ?? {} },
 		postgresVersion: options.postgresVersion ?? policy.postgresVersion ?? 15,
-		tableSizeHint: options.tableSizeHint ?? policy.tableSizeHint ?? "medium"
+		tableSizeHint: options.tableSizeHint ?? policy.tableSizeHint ?? "medium",
+		tableStats: options.tableStats ?? policy.tableStats,
+		framework: options.framework ?? policy.framework
 	};
 }
 /**
@@ -2858,7 +3137,7 @@ function countSeverities(findings) {
 	return counts;
 }
 // packages/engine/src/analyze.ts
-var ENGINE_VERSION = "1.0.3";
+var ENGINE_VERSION = "1.1.0";
 /** Largest SQL input the engine is designed to handle, in UTF-8 bytes. */
 var MAX_SQL_BYTES = 102400;
 /** Length of `sql` in UTF-8 bytes (the unit MAX_SQL_BYTES uses). */
@@ -2917,6 +3196,9 @@ function analyzeSql(sql, options = {}) {
 		operations,
 		postgresVersion: policy.postgresVersion,
 		tableSizeHint: policy.tableSizeHint,
+		tableStats: policy.tableStats,
+		framework: policy.framework,
+		rawSql: sql,
 		options
 	});
 	if (options.includeInfo === false) findings = findings.filter((f) => f.severity !== "info");
@@ -3255,6 +3537,13 @@ var SIZES = [
 	"large",
 	"huge"
 ];
+var FRAMEWORKS = [
+	"prisma",
+	"drizzle",
+	"supabase",
+	"flyway",
+	"rails"
+];
 var FORMATS = [
 	"pretty",
 	"json",
@@ -3279,6 +3568,20 @@ function parseJsonObject(text, source) {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Could not parse ${source}: expected a JSON object.`);
 	return raw;
 }
+function validateTableStatsObject(value, source) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${source}: "tableStats" must be an object mapping table names to row counts or size hints.`);
+	const result = {};
+	for (const [table, entry] of Object.entries(value)) if (typeof entry === "number") {
+		if (!Number.isFinite(entry) || entry < 0) throw new Error(`${source}: tableStats["${table}"] must be a non-negative finite number or size hint.`);
+		result[table] = entry;
+	} else if (typeof entry === "string" && SIZES.includes(entry)) result[table] = entry;
+	else throw new Error(`${source}: tableStats["${table}"] must be a non-negative number or one of ${SIZES.join(", ")}.`);
+	return result;
+}
+/** Parse a standalone table-stats JSON file mapping table names to row counts or size hints. */
+function parseTableStats(text, source) {
+	return validateTableStatsObject(parseJsonObject(text, source), source);
+}
 function validatePolicyFields(raw, source) {
 	if (raw.failOn !== void 0) {
 		if (typeof raw.failOn !== "string" || raw.failOn !== "never" && !SEVERITIES.includes(raw.failOn)) throw new Error(`${source}: "failOn" must be one of ${[...SEVERITIES, "never"].join(", ")}.`);
@@ -3288,6 +3591,10 @@ function validatePolicyFields(raw, source) {
 	}
 	if (raw.tableSizeHint !== void 0) {
 		if (typeof raw.tableSizeHint !== "string" || !SIZES.includes(raw.tableSizeHint)) throw new Error(`${source}: "tableSizeHint" must be one of ${SIZES.join(", ")}.`);
+	}
+	if (raw.tableStats !== void 0) validateTableStatsObject(raw.tableStats, source);
+	if (raw.framework !== void 0) {
+		if (typeof raw.framework !== "string" || !FRAMEWORKS.includes(raw.framework)) throw new Error(`${source}: "framework" must be one of ${FRAMEWORKS.join(", ")}.`);
 	}
 	if (raw.rules !== void 0) {
 		if (!raw.rules || typeof raw.rules !== "object" || Array.isArray(raw.rules)) throw new Error(`${source}: "rules" must be an object mapping rule IDs to off, warn or error.`);
@@ -3314,10 +3621,16 @@ function parseConfig(text, source) {
 	return raw;
 }
 function mergeConfig(base, override) {
+	const mergedStats = base.tableStats || override.tableStats ? {
+		...base.tableStats ?? {},
+		...override.tableStats ?? {}
+	} : void 0;
 	return {
 		failOn: override.failOn ?? base.failOn,
 		postgresVersion: override.postgresVersion ?? base.postgresVersion,
 		tableSizeHint: override.tableSizeHint ?? base.tableSizeHint,
+		...mergedStats ? { tableStats: mergedStats } : {},
+		...override.framework ?? base.framework ? { framework: override.framework ?? base.framework } : {},
 		rules: {
 			...base.rules ?? {},
 			...override.rules ?? {}
@@ -3410,10 +3723,16 @@ function guardPluginFindings(plugins) {
 	};
 }
 function mergePolicy(base, override) {
+	const mergedStats = base.tableStats || override.tableStats ? {
+		...base.tableStats ?? {},
+		...override.tableStats ?? {}
+	} : void 0;
 	return {
 		failOn: override.failOn ?? base.failOn,
 		postgresVersion: override.postgresVersion ?? base.postgresVersion,
 		tableSizeHint: override.tableSizeHint ?? base.tableSizeHint,
+		...mergedStats ? { tableStats: mergedStats } : {},
+		...override.framework ?? base.framework ? { framework: override.framework ?? base.framework } : {},
 		rules: {
 			...base.rules ?? {},
 			...override.rules ?? {}
@@ -3746,6 +4065,24 @@ var COMMENT_MARKER = "<!-- locklint-report -->";
 var COMMENT_FOOTER = "\n\n---\n_Checked by [LockLint](https://github.com/RadToMe/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_";
 var DEFAULT_PATH = "db/migrate/**/*.sql";
 var MAX_SUMMARY_CHARS = 9e5;
+var MAX_PLAYGROUND_BYTES = 8192;
+var MAX_PR_SUGGESTIONS = 30;
+var PLAYGROUND_URL = "https://radtome.github.io/LockLint/analyzer";
+var FRAMEWORK_DEFAULT_DIR = {
+	prisma: "prisma/migrations",
+	drizzle: "drizzle",
+	supabase: "supabase/migrations",
+	flyway: "db/migration",
+	rails: "db/migrate"
+};
+var CANDIDATE_MIGRATION_DIRS = [
+	"prisma/migrations",
+	"drizzle",
+	"supabase/migrations",
+	"db/migrate",
+	"db/migration",
+	"migrations"
+];
 function escapeCommandData(value) {
 	return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
@@ -3764,6 +4101,114 @@ function parseBoolInput(env, name, defaultValue) {
 	if (raw === "true" || raw === "1" || raw === "yes") return true;
 	if (raw === "false" || raw === "0" || raw === "no") return false;
 	throw new Error(`Invalid boolean for input "${name}": "${raw}". Use true or false.`);
+}
+/** Parse the `comment` input: false/off, true/always, or on-findings. */
+function parseCommentMode(env) {
+	const raw = getInput(env, "comment").toLowerCase();
+	if (!raw || raw === "false" || raw === "0" || raw === "no" || raw === "off") return "off";
+	if (raw === "true" || raw === "1" || raw === "yes" || raw === "always") return "always";
+	if (raw === "on-findings") return "on-findings";
+	throw new Error(`Invalid comment mode: "${raw}". Use false, true, always, or on-findings.`);
+}
+/**
+* Wrap `**Safer approach:**` SQL blocks in collapsible `<details>` elements
+* using a linear line-by-line state machine (no regex backtracking).
+*/
+function collapseRewritesInMarkdown(markdown) {
+	const lines = markdown.split("\n");
+	const out = [];
+	let i = 0;
+	while (i < lines.length) {
+		if (lines[i] === "**Safer approach:**") {
+			let j = i + 1;
+			while (j < lines.length && lines[j].trim() === "") j++;
+			if (j < lines.length && lines[j].trim().startsWith("```sql")) {
+				let end = j + 1;
+				while (end < lines.length && !lines[end].trim().startsWith("```")) end++;
+				if (end < lines.length) {
+					out.push("<details>");
+					out.push("<summary>Safer approach (generated SQL rewrite)</summary>");
+					out.push("");
+					for (let k = j; k <= end; k++) out.push(lines[k]);
+					out.push("");
+					out.push("</details>");
+					i = end + 1;
+					continue;
+				}
+			}
+		}
+		out.push(lines[i]);
+		i++;
+	}
+	return out.join("\n");
+}
+/** Encode a small migration into a client-side Playground share link (matching apps/web/src/lib/share.ts). */
+function encodePlaygroundLink(sql, options) {
+	if (Buffer.byteLength(sql, "utf8") > MAX_PLAYGROUND_BYTES) return null;
+	const payload = {
+		v: 1,
+		sql,
+		pg: options.pg,
+		size: options.size,
+		failOn: options.failOn,
+		includeInfo: options.includeInfo
+	};
+	return `${PLAYGROUND_URL}#s=${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+}
+async function defaultPathExists(path) {
+	try {
+		await stat(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+async function defaultIsDir(path) {
+	try {
+		return (await stat(path)).isDirectory();
+	} catch {
+		return false;
+	}
+}
+/** Auto-detect the migration framework from common config files in `workDir`. */
+async function detectFramework(workDir, exists = defaultPathExists) {
+	if (await exists(resolve(workDir, "prisma/schema.prisma"))) return "prisma";
+	if (await exists(resolve(workDir, "drizzle.config.ts")) || await exists(resolve(workDir, "drizzle.config.js")) || await exists(resolve(workDir, "drizzle.config.mjs"))) return "drizzle";
+	if (await exists(resolve(workDir, "supabase/config.toml"))) return "supabase";
+	if (await exists(resolve(workDir, "db/schema.rb"))) return "rails";
+}
+/** Auto-detect existing migration directories when `path` is omitted (without `changed-from`). */
+async function detectDefaultMigrationPaths(workDir, framework, isDir = defaultIsDir) {
+	const ordered = framework ? [FRAMEWORK_DEFAULT_DIR[framework], ...CANDIDATE_MIGRATION_DIRS.filter((dir) => dir !== FRAMEWORK_DEFAULT_DIR[framework])] : [...CANDIDATE_MIGRATION_DIRS];
+	const found = [];
+	for (const dir of ordered) if (await isDir(resolve(workDir, dir))) found.push(`${dir}/**/*.sql`);
+	return found.length > 0 ? found : [DEFAULT_PATH];
+}
+/** Parse right-side line numbers present in a unified git diff hunk patch. */
+function parseAddedDiffLines(patch) {
+	const lines = /* @__PURE__ */ new Set();
+	if (!patch) return lines;
+	let rightLine = 0;
+	let inHunk = false;
+	for (const line of patch.split("\n")) {
+		if (line.startsWith("@@")) {
+			const plusMatch = /\+(\d+)/.exec(line);
+			if (plusMatch?.[1]) {
+				rightLine = Number(plusMatch[1]);
+				inHunk = true;
+			} else inHunk = false;
+			continue;
+		}
+		if (!inHunk) continue;
+		if (line.startsWith("+")) {
+			lines.add(rightLine);
+			rightLine++;
+		} else if (line.startsWith("-")) {} else if (line.startsWith("\\")) {} else {
+			lines.add(rightLine);
+			rightLine++;
+		}
+	}
+	return lines;
 }
 /** Split newline- or comma-separated path/plugin lists without mangling paths that exist literally. */
 async function parseListInput(raw, baseDir) {
@@ -3877,6 +4322,99 @@ async function upsertPrComment(options) {
 		out(workflowCommand("warning", `Could not post PR comment (HTTP ${writeResponse.status})${detail ? `: ${detail}` : ""}.`));
 	}
 }
+function suggestionMarker(ruleId, line) {
+	return `<!-- locklint-suggestion:${ruleId}:${line} -->`;
+}
+/**
+* Post 1-click GitHub PR review suggestion blocks for safe single-line fixes
+* whose lines appear in the PR diff. Deduplicates against existing review comments.
+*/
+async function postPrSuggestions(options) {
+	const { apiUrl, repository, prNumber, token, results, singleLineMap, fetchImpl, out } = options;
+	const base = apiUrl.replace(/\/$/, "");
+	const headers = {
+		Accept: "application/vnd.github+json",
+		Authorization: `Bearer ${token}`,
+		"User-Agent": "locklint-action",
+		"X-GitHub-Api-Version": "2022-11-28"
+	};
+	if (!results.some(({ file, report }) => {
+		const allowedLines = singleLineMap.get(file);
+		return report.findings.some((f) => Boolean(f.inlineFix) && Boolean(allowedLines?.has(f.line)));
+	})) return 0;
+	const diffLinesByFile = /* @__PURE__ */ new Map();
+	let filesUrl = `${base}/repos/${repository}/pulls/${prNumber}/files?per_page=100`;
+	let pages = 0;
+	while (filesUrl && pages < 10) {
+		pages++;
+		const response = await fetchImpl(filesUrl, { headers });
+		if (!response.ok) {
+			out(workflowCommand("warning", response.status === 403 ? "Could not list PR files for suggestions (HTTP 403). Grant \"pull-requests: write\" or disable suggest-fixes on fork PRs." : `Could not list PR files for suggestions (HTTP ${response.status}).`));
+			return 0;
+		}
+		const entries = await response.json();
+		for (const entry of entries) diffLinesByFile.set(entry.filename, parseAddedDiffLines(entry.patch));
+		filesUrl = parseNextLink(response.headers.get("link"));
+	}
+	const existingKeys = /* @__PURE__ */ new Set();
+	let commentsUrl = `${base}/repos/${repository}/pulls/${prNumber}/comments?per_page=100`;
+	pages = 0;
+	while (commentsUrl && pages < 10) {
+		pages++;
+		const response = await fetchImpl(commentsUrl, { headers });
+		if (!response.ok) break;
+		const existing = await response.json();
+		for (const item of existing) {
+			if (!item.path || !item.body) continue;
+			for (const match of item.body.matchAll(/<!-- locklint-suggestion:([A-Za-z0-9_-]+):(\d+) -->/g)) existingKeys.add(`${item.path}:${match[1]}:${match[2]}`);
+		}
+		commentsUrl = parseNextLink(response.headers.get("link"));
+	}
+	const comments = [];
+	for (const { file, report } of results) {
+		const diffLines = diffLinesByFile.get(file);
+		const singleLines = singleLineMap.get(file);
+		if (!diffLines || !singleLines) continue;
+		for (const finding of report.findings) {
+			if (comments.length >= MAX_PR_SUGGESTIONS) break;
+			if (!finding.inlineFix) continue;
+			if (!singleLines.has(finding.line) || !diffLines.has(finding.line)) continue;
+			const dedupeKey = `${file}:${finding.ruleId}:${finding.line}`;
+			if (existingKeys.has(dedupeKey)) continue;
+			existingKeys.add(dedupeKey);
+			comments.push({
+				path: file,
+				line: finding.line,
+				side: "RIGHT",
+				body: [
+					suggestionMarker(finding.ruleId, finding.line),
+					`**LockLint (${finding.ruleId})**: ${finding.title}`,
+					"",
+					"```suggestion",
+					finding.inlineFix,
+					"```"
+				].join("\n")
+			});
+		}
+	}
+	if (comments.length === 0) return 0;
+	const writeResponse = await fetchImpl(`${base}/repos/${repository}/pulls/${prNumber}/reviews`, {
+		method: "POST",
+		headers: {
+			...headers,
+			"Content-Type": "application/json"
+		},
+		body: JSON.stringify({
+			event: "COMMENT",
+			comments
+		})
+	});
+	if (!writeResponse.ok) {
+		out(workflowCommand("warning", writeResponse.status === 403 ? "Could not post PR suggestion review (HTTP 403). Grant \"pull-requests: write\" or disable suggest-fixes on fork PRs." : `Could not post PR suggestion review (HTTP ${writeResponse.status}).`));
+		return 0;
+	}
+	return comments.length;
+}
 function toRepoRelative(absPath, workspaceRoot, workDir) {
 	const fromRoot = relative(workspaceRoot, absPath).replace(/\\/g, "/");
 	if (fromRoot && !fromRoot.startsWith("..") && !isAbsolute(fromRoot)) return fromRoot;
@@ -3938,7 +4476,10 @@ async function runAction(io = {}) {
 	let noConfig;
 	let annotations;
 	let summary;
-	let comment;
+	let commentMode;
+	let suggestFixes;
+	let playgroundLinks;
+	let collapsibleRewrites;
 	let noInfo;
 	let fix;
 	let failOnEmpty;
@@ -3946,7 +4487,10 @@ async function runAction(io = {}) {
 		noConfig = parseBoolInput(env, "no-config", false);
 		annotations = parseBoolInput(env, "annotations", true);
 		summary = parseBoolInput(env, "summary", true);
-		comment = parseBoolInput(env, "comment", false);
+		commentMode = parseCommentMode(env);
+		suggestFixes = parseBoolInput(env, "suggest-fixes", false);
+		playgroundLinks = parseBoolInput(env, "playground-links", false);
+		collapsibleRewrites = parseBoolInput(env, "collapsible-rewrites", true);
 		noInfo = parseBoolInput(env, "no-info", false);
 		fix = parseBoolInput(env, "fix", false);
 		failOnEmpty = parseBoolInput(env, "fail-on-empty", false);
@@ -3957,6 +4501,8 @@ async function runAction(io = {}) {
 	const rawFailOn = getInput(env, "fail-on");
 	const rawPg = getInput(env, "postgres-version");
 	const rawSize = getInput(env, "table-size");
+	const rawTableStats = getInput(env, "table-stats");
+	const rawFramework = getInput(env, "framework").toLowerCase();
 	const rawConfig = getInput(env, "config");
 	const rawPolicy = getInput(env, "policy");
 	const rawBaseline = getInput(env, "baseline");
@@ -3984,6 +4530,7 @@ async function runAction(io = {}) {
 		if (!SIZES.includes(rawSize)) return failUsage(`Invalid table-size "${rawSize}". Use one of: ${SIZES.join(", ")}.`);
 		size = rawSize;
 	}
+	if (rawFramework && rawFramework !== "auto" && rawFramework !== "none" && !FRAMEWORKS.includes(rawFramework)) return failUsage(`Invalid framework "${rawFramework}". Use one of: auto, none, ${FRAMEWORKS.join(", ")}.`);
 	const workspaceRoot = resolve(env.GITHUB_WORKSPACE || io.cwd || process.cwd());
 	const workDir = rawWorkDir ? resolve(workspaceRoot, rawWorkDir) : workspaceRoot;
 	try {
@@ -4021,11 +4568,36 @@ async function runAction(io = {}) {
 		failOn: config.failOn,
 		postgresVersion: config.postgresVersion,
 		tableSizeHint: config.tableSizeHint,
+		...config.tableStats ? { tableStats: { ...config.tableStats } } : {},
+		...config.framework ? { framework: config.framework } : {},
 		rules: config.rules ? { ...config.rules } : void 0
 	};
+	if (rawTableStats) {
+		let statsPath = resolve(workDir, rawTableStats);
+		let text = await tryRead(statsPath);
+		if (text === null && workDir !== workspaceRoot) {
+			statsPath = resolve(workspaceRoot, rawTableStats);
+			text = await tryRead(statsPath);
+		}
+		if (text === null) return failUsage(`Could not read table-stats file: ${rawTableStats}`);
+		try {
+			const parsedStats = parseTableStats(text, rawTableStats);
+			basePolicy.tableStats = {
+				...basePolicy.tableStats ?? {},
+				...parsedStats
+			};
+		} catch (error) {
+			return failUsage(error.message);
+		}
+	}
 	if (failOn) basePolicy.failOn = failOn;
 	if (pg) basePolicy.postgresVersion = pg;
 	if (size) basePolicy.tableSizeHint = size;
+	if (rawFramework === "auto") {
+		const detected = await detectFramework(workDir);
+		if (detected) basePolicy.framework = detected;
+	} else if (rawFramework === "none") basePolicy.framework = void 0;
+	else if (rawFramework) basePolicy.framework = rawFramework;
 	const eventPayload = await readEventPayload(env, read);
 	let effectiveChangedFrom;
 	let fallbackChangedFrom;
@@ -4043,7 +4615,7 @@ async function runAction(io = {}) {
 		} else effectiveChangedFrom = rawChangedFrom;
 	}
 	const parsedPaths = await parseListInput(rawPath, workDir);
-	const targetInputs = parsedPaths.length > 0 ? parsedPaths : effectiveChangedFrom ? [] : [DEFAULT_PATH];
+	const targetInputs = parsedPaths.length > 0 ? parsedPaths : effectiveChangedFrom ? [] : await detectDefaultMigrationPaths(workDir, basePolicy.framework);
 	let matchedLocalFiles;
 	if (effectiveChangedFrom) {
 		let changed;
@@ -4126,7 +4698,7 @@ async function runAction(io = {}) {
 		} catch (error) {
 			return failUsage(`Could not write report output: ${error.message}`);
 		}
-		if (comment) await safeUpsertComment(`${COMMENT_MARKER}\n${emptyMarkdown}`, true);
+		if (commentMode !== "off") await safeUpsertComment(`${COMMENT_MARKER}\n${emptyMarkdown}${COMMENT_FOOTER}`, true);
 		const outputs = {
 			"exit-code": String(exitCode),
 			report: writtenReport,
@@ -4176,6 +4748,8 @@ async function runAction(io = {}) {
 		return failUsage(error.message);
 	}
 	const results = [];
+	const fileSql = /* @__PURE__ */ new Map();
+	const singleLineMap = /* @__PURE__ */ new Map();
 	for (const { absPath, localRel, repoRel } of candidates) {
 		let sql;
 		try {
@@ -4206,6 +4780,12 @@ async function runAction(io = {}) {
 			file: repoRel,
 			report
 		});
+		if (playgroundLinks) fileSql.set(repoRel, sql);
+		if (suggestFixes) {
+			const singleLines = /* @__PURE__ */ new Set();
+			for (const stmt of parseSql(sql)) if (stmt.startLine === stmt.endLine && !stmt.raw.includes("\n") && !stmt.raw.includes("\r")) singleLines.add(stmt.startLine);
+			singleLineMap.set(repoRel, singleLines);
+		}
 	}
 	const totalFindings = results.reduce((sum, { report }) => sum + report.findings.length, 0);
 	const worstScore = Math.min(...results.map(({ report }) => report.summary.score));
@@ -4230,7 +4810,47 @@ async function runAction(io = {}) {
 	} catch (error) {
 		return failUsage(`Could not write job summary: ${error.message}`);
 	}
-	if (comment) await safeUpsertComment(`${truncateMarkdown(`${COMMENT_MARKER}\n${markdownReport}`, 59822)}${COMMENT_FOOTER}`, false);
+	if (commentMode !== "off") {
+		if (commentMode === "on-findings" && totalFindings === 0) await safeUpsertComment(`${COMMENT_MARKER}\n${`# LockLint report\n\nAll clear — 0 findings across ${results.length} checked file${results.length === 1 ? "" : "s"}.`}${COMMENT_FOOTER}`, true);
+		else {
+			let commentMarkdown = collapsibleRewrites ? collapseRewritesInMarkdown(markdownReport) : markdownReport;
+			if (playgroundLinks) {
+				const linkOptions = {
+					pg: basePolicy.postgresVersion ?? 15,
+					size: basePolicy.tableSizeHint ?? "medium",
+					failOn: basePolicy.failOn ?? "high",
+					includeInfo: !noInfo
+				};
+				const targetFiles = results.length === 1 || totalFindings === 0 ? results : results.filter(({ report }) => report.findings.length > 0);
+				const links = [];
+				for (const { file } of targetFiles) {
+					const sql = fileSql.get(file);
+					if (!sql) continue;
+					const url = encodePlaygroundLink(sql, linkOptions);
+					if (url) links.push(`- [Open \`${file}\` in Playground →](${url})`);
+				}
+				if (links.length > 0) commentMarkdown += `\n\n**Try locally:**\n${links.join("\n")}`;
+			}
+			await safeUpsertComment(`${truncateMarkdown(`${COMMENT_MARKER}\n${commentMarkdown}`, 59822)}${COMMENT_FOOTER}`, false);
+		}
+	}
+	if (suggestFixes && prNumber && repository) {
+		if (!token) out(workflowCommand("warning", "Cannot post PR suggestions: github-token is empty."));
+		else try {
+			await postPrSuggestions({
+				apiUrl,
+				repository,
+				prNumber,
+				token,
+				results,
+				singleLineMap,
+				fetchImpl,
+				out
+			});
+		} catch (error) {
+			out(workflowCommand("warning", `Could not post PR suggestions: ${error.message}`));
+		}
+	}
 	const outputs = {
 		"exit-code": String(exitCode),
 		report: writtenReport,

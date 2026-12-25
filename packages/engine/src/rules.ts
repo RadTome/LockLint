@@ -1,14 +1,16 @@
 import { getRule } from './catalog.js';
-import { getLockInfo, sizeEscalation } from './locks.js';
-import { buildRewrite } from './rewrites.js';
+import { getLockInfo, normalizeTableKey, resolveTableSize, sizeSeverityDelta } from './locks.js';
+import { buildInlineFix, buildRewrite } from './rewrites.js';
 import type { PluginFinding } from './plugins.js';
 import type {
   AnalyzeOptions,
   Finding,
+  MigrationFramework,
   Operation,
   Severity,
   SqlStatement,
   TableSizeHint,
+  TableStats,
 } from './types.js';
 import { SEVERITIES } from './types.js';
 
@@ -17,13 +19,57 @@ interface RuleContext {
   operations: Operation[];
   postgresVersion: number;
   tableSizeHint: TableSizeHint;
+  tableStats?: TableStats;
+  framework?: MigrationFramework;
+  rawSql?: string;
   options: AnalyzeOptions;
 }
 
-function escalate(severity: Severity, steps: number): Severity {
-  if (steps <= 0) return severity;
-  const index = SEVERITIES.indexOf(severity);
-  return SEVERITIES[Math.max(0, index - steps)] ?? severity;
+const TRANSACTIONAL_FRAMEWORKS = new Set<MigrationFramework>(['prisma', 'drizzle', 'flyway', 'rails']);
+const DISABLE_TX_RE = /prisma-migrate-disable-transaction|disable_ddl_transaction|flyway:executeInTransaction\s*=\s*false/i;
+const MAX_RECOMMENDED_LOCK_TIMEOUT_MS = 30_000;
+
+function tableKeys(name: string | undefined): string[] {
+  if (!name) return [];
+  const full = normalizeTableKey(name);
+  const dot = full.lastIndexOf('.');
+  return dot === -1 ? [full] : [full, full.slice(dot + 1)];
+}
+
+function parseTimeoutMs(rawValue: string): number | undefined {
+  let cleaned = rawValue.trim();
+  while (cleaned.endsWith(';')) cleaned = cleaned.slice(0, -1).trim();
+  if ((cleaned.startsWith("'") && cleaned.endsWith("'")) || (cleaned.startsWith('"') && cleaned.endsWith('"'))) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  const match = /^(\d+(?:\.\d+)?)\s*(ms|s|min|m|h|d)?$/i.exec(cleaned);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return undefined;
+  const unit = (match[2] ?? 'ms').toLowerCase();
+  if (unit === 'ms') return amount;
+  if (unit === 's') return amount * 1000;
+  if (unit === 'min' || unit === 'm') return amount * 60_000;
+  if (unit === 'h') return amount * 3_600_000;
+  if (unit === 'd') return amount * 86_400_000;
+  return undefined;
+}
+
+function frameworkTxHint(framework: MigrationFramework | undefined): string {
+  if (!framework) return '';
+  if (framework === 'prisma') {
+    return ' Prisma runs each migration in a transaction by default; split it into its own migration or add "-- prisma-migrate-disable-transaction".';
+  }
+  if (framework === 'rails') {
+    return ' Rails runs migrations inside a transaction by default; add "disable_ddl_transaction!".';
+  }
+  if (framework === 'flyway') {
+    return ' Flyway wraps migrations in a transaction by default; move it to a non-transactional migration or set flyway:executeInTransaction=false.';
+  }
+  if (framework === 'drizzle') {
+    return ' Drizzle wraps SQL migrations in a transaction by default; run concurrent index operations outside the migration transaction.';
+  }
+  return '';
 }
 
 function describeTarget(op: Operation): string {
@@ -38,27 +84,75 @@ function describeTarget(op: Operation): string {
  * overlapping heuristics cannot inflate the score.
  */
 export function evaluateRules(context: RuleContext): Finding[] {
-  const { operations, statements, tableSizeHint, postgresVersion, options } = context;
+  const { operations, statements, tableSizeHint, tableStats, framework, rawSql, postgresVersion, options } = context;
   const findings: Finding[] = [];
   const seen = new Set<string>();
   const statementSeen = new Set<string>();
+
+  const hasDisableTxDirective =
+    (rawSql !== undefined && DISABLE_TX_RE.test(rawSql)) ||
+    statements.some((s) => DISABLE_TX_RE.test(s.raw)) ||
+    operations.some((op) => DISABLE_TX_RE.test(op.raw));
+  const isImplicitlyTransactional = Boolean(
+    framework && TRANSACTIONAL_FRAMEWORKS.has(framework) && !hasDisableTxDirective,
+  );
+
+  // Tables that already have a CREATE POLICY statement in this migration (MS035).
+  const policyTables = new Set<string>();
+  for (const statement of statements) {
+    const policyMatch =
+      /^create\s+policy\b[\s\S]+?\bon\s+(?:only\s+)?((?:"(?:[^"]|"")+"|[\w$]+)(?:\.(?:"(?:[^"]|"")+"|[\w$]+))?)/i.exec(
+        statement.normalized,
+      );
+    if (policyMatch?.[1]) {
+      for (const key of tableKeys(policyMatch[1])) policyTables.add(key);
+    }
+  }
+
+  // Tables created earlier in this migration (no production traffic yet).
+  const createdTables = new Set<string>();
+  const isCreatedInMigration = (name: string | undefined): boolean =>
+    tableKeys(name).some((key) => createdTables.has(key));
 
   const add = (
     ruleId: string,
     op: Operation,
     message: string,
-    overrides: { severity?: Severity; suggestion?: string; rewrite?: string } = {},
+    overrides: { severity?: Severity; suggestion?: string; rewrite?: string; inlineFix?: string } = {},
   ): void => {
     const key = `${ruleId}:${op.statementIndex}:${op.raw}`;
     if (seen.has(key)) return;
     seen.add(key);
     const rule = getRule(ruleId);
     const lock = getLockInfo(op);
-    const severity = overrides.severity ?? escalate(rule.severity, sizeEscalation(lock?.duration, tableSizeHint));
-    const sizeNote =
-      lock && sizeEscalation(lock.duration, tableSizeHint) > 0
-        ? ` You marked the table as ${tableSizeHint}, so expect this to take substantially longer.`
-        : '';
+    const resolved = resolveTableSize(op.table, tableSizeHint, tableStats);
+    const delta = sizeSeverityDelta(lock?.duration, resolved.hint, resolved.fromStats);
+    const baseSeverity = overrides.severity ?? rule.severity;
+    const baseIndex = SEVERITIES.indexOf(baseSeverity);
+    const severity =
+      overrides.severity !== undefined
+        ? overrides.severity
+        : (SEVERITIES[Math.max(0, Math.min(SEVERITIES.length - 1, baseIndex - delta))] ?? baseSeverity);
+
+    let sizeNote = '';
+    if (overrides.severity === undefined && delta > 0) {
+      sizeNote =
+        resolved.rows !== undefined
+          ? ` Table ${op.table ?? ''} has ~${resolved.rows.toLocaleString()} rows (${resolved.hint}) in tableStats, so expect this to take substantially longer.`
+          : ` You marked the table as ${resolved.hint}, so expect this to take substantially longer.`;
+    } else if (overrides.severity === undefined && delta < 0) {
+      sizeNote =
+        resolved.rows !== undefined
+          ? ` Table ${op.table ?? ''} has ~${resolved.rows.toLocaleString()} rows (small) in tableStats, so severity was reduced.`
+          : ` Table ${op.table ?? ''} is marked small in tableStats, so severity was reduced.`;
+    }
+
+    const statementRaw = statements[op.statementIndex]?.raw ?? op.raw;
+    const inlineFix =
+      overrides.inlineFix !== undefined
+        ? overrides.inlineFix
+        : buildInlineFix(ruleId, statementRaw, { postgresVersion });
+
     findings.push({
       ruleId,
       severity,
@@ -72,13 +166,19 @@ export function evaluateRules(context: RuleContext): Finding[] {
       lock,
       suggestion: overrides.suggestion ?? rule.summary,
       rewrite: overrides.rewrite ?? buildRewrite(ruleId, op, { postgresVersion }),
+      ...(inlineFix !== undefined ? { inlineFix } : {}),
       docsSlug: rule.slug,
     });
   };
 
   for (const op of operations) {
+    const newTable = isCreatedInMigration(op.table);
+    const txActive = op.inTransaction || isImplicitlyTransactional;
+    const txNote = !op.inTransaction && isImplicitlyTransactional ? frameworkTxHint(framework) : '';
+
     switch (op.kind) {
       case 'add_column': {
+        if (newTable) break;
         if (op.details.volatileDefault) {
           add(
             'MS002',
@@ -112,6 +212,7 @@ export function evaluateRules(context: RuleContext): Finding[] {
         break;
       }
       case 'alter_type': {
+        if (newTable) break;
         const toType = (op.details.toType ?? '').toLowerCase();
         const maybeSafe = !op.details.hasWhere && /^(text|varchar(\s*\(\s*\d+\s*\))?)$/.test(toType.trim());
         add(
@@ -125,6 +226,7 @@ export function evaluateRules(context: RuleContext): Finding[] {
         break;
       }
       case 'set_not_null':
+        if (newTable) break;
         add(
           'MS004',
           op,
@@ -134,12 +236,14 @@ export function evaluateRules(context: RuleContext): Finding[] {
       case 'add_constraint': {
         if (op.details.usingIndex) break;
         if (op.details.constraintType === 'foreign_key' && !op.details.notValid) {
+          if (newTable && isCreatedInMigration(op.details.referencingTable)) break;
           add(
             'MS007',
             op,
             `Adding a foreign key on ${describeTarget(op)} validates existing rows while blocking writes to the table.`,
           );
         } else if (op.details.constraintType === 'check' && !op.details.notValid) {
+          if (newTable) break;
           add(
             'MS008',
             op,
@@ -151,6 +255,7 @@ export function evaluateRules(context: RuleContext): Finding[] {
             op.details.constraintType === 'exclude') &&
           !op.details.notValid
         ) {
+          if (newTable) break;
           add(
             'MS009',
             op,
@@ -160,6 +265,7 @@ export function evaluateRules(context: RuleContext): Finding[] {
         break;
       }
       case 'validate_constraint':
+        if (newTable) break;
         add(
           'MS022',
           op,
@@ -174,13 +280,13 @@ export function evaluateRules(context: RuleContext): Finding[] {
         );
         break;
       case 'create_index': {
-        if (op.details.concurrently && op.inTransaction) {
+        if (op.details.concurrently && txActive) {
           add(
             'MS006',
             op,
-            `CREATE INDEX CONCURRENTLY cannot run inside a transaction block. This migration will fail after partial work.`,
+            `CREATE INDEX CONCURRENTLY cannot run inside a transaction block. This migration will fail after partial work.${txNote}`,
           );
-        } else if (!op.details.concurrently) {
+        } else if (!op.details.concurrently && !newTable) {
           add(
             op.details.unique ? 'MS027' : 'MS005',
             op,
@@ -190,11 +296,11 @@ export function evaluateRules(context: RuleContext): Finding[] {
         break;
       }
       case 'drop_index': {
-        if (op.details.concurrently && op.inTransaction) {
+        if (op.details.concurrently && txActive) {
           add(
             'MS006',
             op,
-            'DROP INDEX CONCURRENTLY cannot run inside a transaction block.',
+            `DROP INDEX CONCURRENTLY cannot run inside a transaction block.${txNote}`,
           );
         } else if (!op.details.concurrently) {
           add(
@@ -249,11 +355,11 @@ export function evaluateRules(context: RuleContext): Finding[] {
         break;
       }
       case 'maintenance': {
-        if (op.inTransaction && (op.details.vacuum || (op.details.refreshMatview && op.details.concurrently))) {
+        if (txActive && (op.details.vacuum || (op.details.refreshMatview && op.details.concurrently))) {
           add(
             'MS006',
             op,
-            `${op.details.vacuum ? 'VACUUM' : 'REFRESH MATERIALIZED VIEW CONCURRENTLY'} cannot run inside a transaction block; the migration fails after doing partial work.`,
+            `${op.details.vacuum ? 'VACUUM' : 'REFRESH MATERIALIZED VIEW CONCURRENTLY'} cannot run inside a transaction block; the migration fails after doing partial work.${txNote}`,
           );
         }
         if (op.details.vacuumFull || op.details.cluster) {
@@ -272,11 +378,11 @@ export function evaluateRules(context: RuleContext): Finding[] {
             op.details.concurrently ? { severity: 'medium' } : {},
           );
         } else if (/^reindex\b/i.test(op.raw)) {
-          if (op.details.concurrently && op.inTransaction) {
+          if (op.details.concurrently && txActive) {
             add(
               'MS006',
               op,
-              'REINDEX CONCURRENTLY cannot run inside a transaction block.',
+              `REINDEX CONCURRENTLY cannot run inside a transaction block.${txNote}`,
             );
           } else if (!op.details.concurrently) {
             add(
@@ -295,6 +401,15 @@ export function evaluateRules(context: RuleContext): Finding[] {
             op,
             `CREATE TABLE AS SELECT can copy a large result set and hold locks for a long time.`,
           );
+        } else {
+          for (const key of tableKeys(op.table)) createdTables.add(key);
+        }
+        if (!op.details.skipPkCheck && !op.details.hasPrimaryKey) {
+          add(
+            'MS036',
+            op,
+            `Table ${op.table ?? ''} is created without a PRIMARY KEY; logical replication updates/deletes and tools like pg_repack require one.`,
+          );
         }
         break;
       case 'create_extension':
@@ -305,11 +420,11 @@ export function evaluateRules(context: RuleContext): Finding[] {
         );
         break;
       case 'attach_partition':
-        if (op.details.detachConcurrently && op.inTransaction) {
+        if (op.details.detachConcurrently && txActive) {
           add(
             'MS006',
             op,
-            'DETACH PARTITION CONCURRENTLY cannot run inside a transaction block.',
+            `DETACH PARTITION CONCURRENTLY cannot run inside a transaction block.${txNote}`,
           );
         } else if (!op.details.detachConcurrently) {
           add(
@@ -341,9 +456,40 @@ export function evaluateRules(context: RuleContext): Finding[] {
             `SET TABLESPACE physically moves ${op.table ?? 'the table'} under ACCESS EXCLUSIVE.`,
           );
         }
+        if (op.details.enableRls && !tableKeys(op.table).some((key) => policyTables.has(key))) {
+          add(
+            'MS035',
+            op,
+            `Row Level Security is enabled on ${op.table ?? 'the table'} with no CREATE POLICY in this migration; non-owner reads and writes will be blocked immediately.`,
+          );
+        }
         break;
       default:
         break;
+    }
+  }
+
+  // MS037: unbounded or excessive lock_timeout.
+  for (const statement of statements) {
+    const match = /^set\s+(?:local\s+)?lock_timeout\s*(?:=|to)\s*(.+)$/i.exec(statement.normalized);
+    if (!match?.[1]) continue;
+    const ms = parseTimeoutMs(match[1]);
+    if (ms === undefined) continue;
+    if (ms === 0 || ms > MAX_RECOMMENDED_LOCK_TIMEOUT_MS) {
+      add(
+        'MS037',
+        {
+          statementIndex: statement.index,
+          line: statement.startLine,
+          kind: 'other',
+          raw: statement.raw,
+          inTransaction: statement.inTransaction,
+          details: {},
+        },
+        ms === 0
+          ? 'Setting lock_timeout to 0 disables lock-wait protection; this migration can wait indefinitely and pile up queries behind it.'
+          : `lock_timeout (${match[1].trim()}) exceeds 30s, leaving a long window for queries to queue behind this migration.`,
+      );
     }
   }
 

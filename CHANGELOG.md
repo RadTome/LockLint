@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+### Added
+- **Quiet-on-pass PR comments (`comment: on-findings`)**: stays silent on clean PRs with no prior comment, and updates an existing sticky comment to `All clear` once findings are resolved.
+- **Collapsible SQL rewrites (`collapsible-rewrites: true`)**: wraps multi-step safe rewrites in `<details>` blocks inside PR comments.
+- **Zero-config path & framework auto-detection (`framework: auto`)**: detects `prisma/schema.prisma`, `drizzle.config.*`, `supabase/config.toml`, and `db/schema.rb`, automatically selecting default migration directories when `path` is omitted.
+- **1-click GitHub PR review suggestions (`suggest-fixes: true`)**: posts deduplicated inline ```` ```suggestion ```` blocks for safe, zero-placeholder single-line fixes (`CREATE INDEX`, `CREATE UNIQUE INDEX`, `DROP INDEX`, `REINDEX`, `SET lock_timeout`).
+- **Same-migration `CREATE TABLE` tracking**: suppresses false-positive lock warnings (`MS001`, `MS002`, `MS003`, `MS004`, `MS005`, `MS008`, `MS009`, `MS021`, `MS022`, `MS024`, `MS027`) on tables created earlier in the same migration (while still flagging FKs to existing tables and `CONCURRENTLY` inside transactions).
+- **Per-table size statistics (`tableStats` / `--table-stats` / `table-stats`)**: zero-connection JSON map of approximate row counts or size hints that escalates hot tables and de-escalates tiny tables.
+- **Framework-aware transactional `MS006` detection**: flags `CONCURRENTLY` operations when `framework` implies transactions (`prisma`, `drizzle`, `flyway`, `rails`) unless disabled.
+- **Three new rules (`MS035`–`MS037`, 37 total)**:
+  - `MS035`: `ENABLE ROW LEVEL SECURITY` without a matching `CREATE POLICY`.
+  - `MS036`: `CREATE TABLE` without a `PRIMARY KEY`.
+  - `MS037`: Unbounded (`0`) or excessive (`> 30s`) `lock_timeout`.
+- **Opt-in Playground deep links (`playground-links: true`)**: attaches pre-loaded `#s=` analyzer URLs in PR comments for migrations up to 8 KB.
+
+### Fixed
+- Replaced the trailing-semicolon regex in `trimSemicolon` (`packages/engine/src/rewrites.ts`) with a linear-time loop (resolves CodeQL `js/polynomial-redos`).
+- Scoped `editors/vscode` npm override for `@vscode/vsce` → `minimatch@11.x` (resolves Dependabot `minimatch` advisories while keeping `vscode-languageclient` on `5.1.9`).
+
 ## [1.0.3] - 2026-12-25
 
 ### Added

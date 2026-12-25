@@ -638,6 +638,15 @@ function parseAlterTable(statement: SqlStatement): Operation[] {
       continue;
     }
 
+    if (/^enable\s+row\s+level\s+security\b/i.test(lower)) {
+      operations.push({
+        ...base,
+        kind: 'alter_table_other',
+        details: { ...base.details, enableRls: true },
+      });
+      continue;
+    }
+
     if (/^attach\s+partition\b/i.test(lower)) {
       operations.push({ ...base, kind: 'attach_partition', details: { ...base.details, attachPartition: true } });
       continue;
@@ -742,12 +751,20 @@ export function extractOperations(statement: SqlStatement): Operation[] {
   if (/^create\s+(?:(?:(?:global|local)\s+)?(?:temp(?:orary)?|unlogged)\s+)?table\b/.test(lower)) {
     const code = codeOnly(sql);
     const createAs = /\bas\s+select\b/i.test(code) || /\bas\s+table\b/i.test(code);
+    const isTemp = /^create\s+(?:(?:global|local)\s+)?temp(?:orary)?\s+table\b/i.test(lower);
+    const isPartitionOf = /\bpartition\s+of\b/i.test(code);
+    const isLike = /\blike\s+/i.test(code);
+    const hasPrimaryKey = /\bprimary\s+key\b/i.test(code);
     return [
       {
         ...base,
         kind: 'create_table',
         table: statement.objectName,
-        details: { createTableAs: createAs },
+        details: {
+          createTableAs: createAs,
+          hasPrimaryKey,
+          skipPkCheck: isTemp || createAs || isPartitionOf || isLike,
+        },
       },
     ];
   }

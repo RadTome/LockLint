@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSql, buildRewrite } from '@locklint/engine';
+import { analyzeSql, buildInlineFix, buildRewrite } from '@locklint/engine';
 import type { AnalyzeOptions, Operation, RulePlugin } from '@locklint/engine';
 
 function ruleIds(sql: string, options: AnalyzeOptions = {}): string[] {
@@ -42,15 +42,18 @@ describe('rule catalog coverage', () => {
     { id: 'MS032', sql: 'REFRESH MATERIALIZED VIEW daily_stats;' },
     { id: 'MS033', sql: "BEGIN; ALTER TYPE order_status ADD VALUE 'refunded'; COMMIT;", options: { postgresVersion: 11 } },
     { id: 'MS034', sql: 'ALTER TABLE events SET UNLOGGED;' },
+    { id: 'MS035', sql: 'ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;' },
+    { id: 'MS036', sql: 'CREATE TABLE public.audit_events (event_type text NOT NULL, payload jsonb);' },
+    { id: 'MS037', sql: "SET lock_timeout = '0'; ALTER TABLE users ADD COLUMN bio text;" },
   ];
 
   it.each(positive)('$id triggers on a representative migration', ({ id, sql, options }) => {
     expect(ruleIds(sql, options)).toContain(id);
   });
 
-  it('has exactly 34 unique rules', () => {
-    expect(positive).toHaveLength(34);
-    expect(new Set(positive.map((p) => p.id)).size).toBe(34);
+  it('has exactly 37 unique rules', () => {
+    expect(positive).toHaveLength(37);
+    expect(new Set(positive.map((p) => p.id)).size).toBe(37);
   });
 });
 
@@ -72,6 +75,14 @@ describe('safe patterns do not trigger their rule', () => {
     { id: 'MS021', sql: 'ALTER TABLE t ADD COLUMN x text;' },
     { id: 'MS024', sql: 'ALTER TABLE t ADD COLUMN x text DEFAULT \'free\';' },
     { id: 'MS025', sql: 'ALTER TABLE t DETACH PARTITION p CONCURRENTLY;' },
+    {
+      id: 'MS035',
+      sql: 'ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY; CREATE POLICY p_sel ON public.docs FOR SELECT USING (true);',
+    },
+    { id: 'MS036', sql: 'CREATE TABLE public.items (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text);' },
+    { id: 'MS036', sql: 'CREATE TEMP TABLE scratch (name text);' },
+    { id: 'MS036', sql: 'CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM (1) TO (2);' },
+    { id: 'MS037', sql: "SET lock_timeout = '5s'; ALTER TABLE users ADD COLUMN bio text;" },
   ];
 
   it.each(cases)('$id stays quiet for a safe variant', ({ id, sql, options }) => {
@@ -286,5 +297,82 @@ describe('custom rule plugins', () => {
     };
     const report = analyzeSql('DROP TABLE old_events;', { plugins: [broken] });
     expect(report.findings.map((f) => f.ruleId)).toContain('MS013');
+  });
+});
+
+describe('v1.1.0 smart analysis features', () => {
+  it('suppresses lock warnings on tables created earlier in the same migration', () => {
+    const sql = `
+      CREATE TABLE public.widgets (id bigint PRIMARY KEY);
+      ALTER TABLE public.widgets ADD COLUMN name text NOT NULL;
+      CREATE INDEX widgets_name_idx ON public.widgets (name);
+    `;
+    const ids = ruleIds(sql);
+    expect(ids).not.toContain('MS001');
+    expect(ids).not.toContain('MS005');
+    expect(ids).not.toContain('MS019');
+
+    // FK referencing an existing table still triggers MS007.
+    const withExistingFk = `
+      CREATE TABLE public.widgets (id bigint PRIMARY KEY, user_id bigint);
+      ALTER TABLE public.widgets ADD CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES public.users (id);
+    `;
+    expect(ruleIds(withExistingFk)).toContain('MS007');
+
+    // CONCURRENTLY inside a transaction still fails in Postgres.
+    const concurrentInTx = `
+      BEGIN;
+      CREATE TABLE widgets (id int PRIMARY KEY);
+      CREATE INDEX CONCURRENTLY idx_w ON widgets (id);
+      COMMIT;
+    `;
+    expect(ruleIds(concurrentInTx)).toContain('MS006');
+  });
+
+  it('uses per-table stats to escalate hot tables and de-escalate tiny tables', () => {
+    const sql = 'CREATE INDEX idx_t ON public.target (col);';
+    const tiny = analyzeSql(sql, { tableStats: { target: 40 } }).findings.find((f) => f.ruleId === 'MS005');
+    const hot = analyzeSql(sql, { tableStats: { target: 15_000_000 } }).findings.find((f) => f.ruleId === 'MS005');
+    expect(tiny?.severity).toBe('medium');
+    expect(tiny?.message).toContain('small');
+    expect(hot?.severity).toBe('critical');
+    expect(hot?.message).toContain('15,000,000');
+  });
+
+  it('detects framework-implied transactional CONCURRENTLY violations (MS006)', () => {
+    const concurrent = 'CREATE INDEX CONCURRENTLY idx_u ON users (email);';
+    expect(ruleIds(concurrent)).not.toContain('MS006');
+    const prismaReport = analyzeSql(concurrent, { framework: 'prisma' });
+    const ms006 = prismaReport.findings.find((f) => f.ruleId === 'MS006');
+    expect(ms006?.message).toContain('prisma-migrate-disable-transaction');
+
+    const disabled = '-- prisma-migrate-disable-transaction\nCREATE INDEX CONCURRENTLY idx_u ON users (email);';
+    expect(ruleIds(disabled, { framework: 'prisma' })).not.toContain('MS006');
+
+    expect(ruleIds(concurrent, { framework: 'flyway' })).toContain('MS006');
+    expect(ruleIds(concurrent, { framework: 'rails' })).toContain('MS006');
+    expect(ruleIds(concurrent, { framework: 'drizzle' })).toContain('MS006');
+    expect(ruleIds(concurrent, { framework: 'supabase' })).not.toContain('MS006');
+  });
+
+  it('detects excessive lock_timeout values and generates MS035-MS037 rewrites', () => {
+    expect(ruleIds("SET lock_timeout = '5min';")).toContain('MS037');
+    expect(ruleIds("SET LOCAL lock_timeout = '60s';")).toContain('MS037');
+    expect(ruleIds("SET lock_timeout = '10s';")).not.toContain('MS037');
+
+    expect(analyzeSql('ALTER TABLE docs ENABLE ROW LEVEL SECURITY;').findings.find((f) => f.ruleId === 'MS035')?.rewrite).toContain('CREATE POLICY');
+    expect(analyzeSql('CREATE TABLE items (name text);').findings.find((f) => f.ruleId === 'MS036')?.rewrite).toContain('PRIMARY KEY');
+    expect(analyzeSql("SET lock_timeout = '0';").findings.find((f) => f.ruleId === 'MS037')?.rewrite).toBe("SET lock_timeout = '5s';");
+  });
+
+  it('generates zero-placeholder single-line inlineFix suggestions', () => {
+    expect(buildInlineFix('MS005', 'CREATE INDEX idx_a ON a (x);')).toBe('CREATE INDEX CONCURRENTLY idx_a ON a (x);');
+    expect(buildInlineFix('MS027', 'CREATE UNIQUE INDEX idx_a ON a (x);')).toBe('CREATE UNIQUE INDEX CONCURRENTLY idx_a ON a (x);');
+    expect(buildInlineFix('MS010', 'DROP INDEX idx_a;')).toBe('DROP INDEX CONCURRENTLY idx_a;');
+    expect(buildInlineFix('MS018', 'REINDEX TABLE orders;')).toBe('REINDEX TABLE CONCURRENTLY orders;');
+    expect(buildInlineFix('MS018', 'REINDEX TABLE orders;', { postgresVersion: 11 })).toBeUndefined();
+    expect(buildInlineFix('MS037', "SET LOCAL lock_timeout = '0';")).toBe("SET LOCAL lock_timeout = '5s';");
+    expect(buildInlineFix('MS001', 'ALTER TABLE users ADD COLUMN plan text NOT NULL;')).toBeUndefined();
+    expect(buildInlineFix('MS005', 'CREATE INDEX idx_a\n  ON a (x);')).toBeUndefined();
   });
 });
