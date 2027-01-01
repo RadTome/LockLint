@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://raw.githubusercontent.com/RadToMe/LockLint/main/locklint.schema.json",
+  "$id": "https://raw.githubusercontent.com/RadTome/LockLint/main/locklint.schema.json",
   "title": "LockLint configuration",
   "description": "Configuration for the LockLint CLI and GitHub Action, stored in .locklint.json (or passed with --config/--policy).",
   "type": "object",

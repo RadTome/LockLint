@@ -182,7 +182,7 @@ describe('GitHub Action runner', () => {
         'INPUT_GITHUB-TOKEN': 'ghs_test',
         GITHUB_EVENT_NAME: 'pull_request',
         GITHUB_EVENT_PATH: eventPath,
-        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+        GITHUB_REPOSITORY: 'RadTome/LockLint',
       },
       { fetch: mockFetch },
     );
@@ -193,7 +193,7 @@ describe('GitHub Action runner', () => {
     expect(res.logs).toContain('::error file=db/migrate/002_danger.sql,line=1,title=MS001');
     expect(calls).toHaveLength(2);
     expect(calls[1]?.method).toBe('POST');
-    expect(calls[1]?.url).toContain('/repos/RadToMe/LockLint/issues/42/comments');
+    expect(calls[1]?.url).toContain('/repos/RadTome/LockLint/issues/42/comments');
     const posted = JSON.parse(calls[1]!.body!) as { body: string };
     expect(posted.body).toContain(COMMENT_MARKER);
     expect(posted.body).toContain('MS001');
@@ -717,7 +717,7 @@ describe('GitHub Action runner', () => {
         INPUT_COMMENT: 'on-findings',
         'INPUT_GITHUB-TOKEN': 'ghs_test',
         GITHUB_EVENT_PATH: eventPath,
-        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+        GITHUB_REPOSITORY: 'RadTome/LockLint',
       },
       {
         fetch: async (_url, init) => {
@@ -738,7 +738,7 @@ describe('GitHub Action runner', () => {
         INPUT_COMMENT: 'on-findings',
         'INPUT_GITHUB-TOKEN': 'ghs_test',
         GITHUB_EVENT_PATH: eventPath,
-        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+        GITHUB_REPOSITORY: 'RadTome/LockLint',
       },
       {
         fetch: async (_url, init) => {
@@ -769,7 +769,7 @@ describe('GitHub Action runner', () => {
         'INPUT_COLLAPSIBLE-REWRITES': 'true',
         'INPUT_GITHUB-TOKEN': 'ghs_test',
         GITHUB_EVENT_PATH: eventPath,
-        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+        GITHUB_REPOSITORY: 'RadTome/LockLint',
       },
       {
         fetch: async (_url, init) => {
@@ -805,7 +805,7 @@ describe('GitHub Action runner', () => {
         'INPUT_SUGGEST-FIXES': 'true',
         'INPUT_GITHUB-TOKEN': 'ghs_test',
         GITHUB_EVENT_PATH: eventPath,
-        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+        GITHUB_REPOSITORY: 'RadTome/LockLint',
       },
       {
         fetch: async (url, init) => {
@@ -844,7 +844,7 @@ describe('GitHub Action runner', () => {
         'INPUT_SUGGEST-FIXES': 'true',
         'INPUT_GITHUB-TOKEN': 'ghs_test',
         GITHUB_EVENT_PATH: eventPath,
-        GITHUB_REPOSITORY: 'RadToMe/LockLint',
+        GITHUB_REPOSITORY: 'RadTome/LockLint',
       },
       {
         fetch: async (url, init) => {

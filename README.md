@@ -2,15 +2,15 @@
 
 **Catch the Postgres migration that will lock production before it merges.**
 
-[![CI](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadToMe/LockLint/actions/workflows/codeql.yml)
+[![CI](https://github.com/RadTome/LockLint/actions/workflows/ci.yml/badge.svg)](https://github.com/RadTome/LockLint/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/RadTome/LockLint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RadTome/LockLint/actions/workflows/codeql.yml)
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-LockLint-c8f56a?logo=github)](https://github.com/marketplace/actions/locklint-postgres-migration-safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8f56a.svg)](LICENSE)
 [![Postgres 9–18](https://img.shields.io/badge/postgres-9%E2%80%9318-336791.svg)](#)
 [![locklint weekly](https://img.shields.io/npm/dw/locklint?label=locklint%20/wk)](https://www.npmjs.com/package/locklint)
 [![@locklint/engine weekly](https://img.shields.io/npm/dw/@locklint/engine?label=engine%20/wk)](https://www.npmjs.com/package/@locklint/engine)
 [![@locklint/lsp weekly](https://img.shields.io/npm/dw/@locklint/lsp?label=lsp%20/wk)](https://www.npmjs.com/package/@locklint/lsp)
-[![GitHub stars](https://img.shields.io/github/stars/RadToMe/LockLint)](https://github.com/RadToMe/LockLint)
+[![GitHub stars](https://img.shields.io/github/stars/RadTome/LockLint)](https://github.com/RadTome/LockLint)
 
 ![LockLint](docs/banner.svg?v=2)
 
@@ -48,7 +48,7 @@ Add LockLint to pull requests in under a minute. The Action runs directly on Git
 ![LockLint GitHub PR comment preview](docs/pr-comment-preview.svg)
 
 ```yaml
-- uses: RadToMe/LockLint@v1
+- uses: RadTome/LockLint@v1
   with:
     changed-from: auto     # lint only .sql migrations changed in this PR
     comment: on-findings   # quiet on clean PRs; updates existing comment to "All clear"
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: RadToMe/LockLint@v1
+      - uses: RadTome/LockLint@v1
         with:
           path: 'db/migrate/**/*.sql'
           changed-from: auto                # check only migrations changed in this PR
@@ -105,7 +105,7 @@ jobs:
           sarif_file: locklint.sarif
 ```
 
-The moving `@v1` tag always tracks the latest `v1.x.y` release. For strict immutable pinning, use an exact tag (such as `RadToMe/LockLint@v1.1.0`) or a full 40-character commit SHA. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `table-stats`, `framework`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `suggest-fixes`, `playground-links`, `collapsible-rewrites`, `working-directory`, and more).
+The moving `@v1` tag always tracks the latest `v1.x.y` release. For strict immutable pinning, use an exact tag (such as `RadTome/LockLint@v1.1.0`) or a full 40-character commit SHA. See [`action.yml`](action.yml) for all inputs (`path`, `changed-from`, `fail-on`, `postgres-version`, `table-size`, `table-stats`, `framework`, `config`, `policy`, `baseline`, `plugins`, `format`, `output`, `annotations`, `summary`, `comment`, `suggest-fixes`, `playground-links`, `collapsible-rewrites`, `working-directory`, and more).
 
 The Action appends the Markdown report to the job summary by default, emits inline PR annotations, and exposes `exit-code`, `report`, `passed`, `score`, `findings`, and `files-checked` outputs.
 
@@ -144,7 +144,7 @@ The short version: LockLint is the one that hands you the fixed migration, not j
 | Channel | Status |
 | --- | --- |
 | [Browser playground](https://radtome.github.io/LockLint/analyzer) | Live — runs entirely in your browser, nothing uploaded. |
-| [GitHub Action](#github-action-quickstart) | Live on [GitHub Marketplace](https://github.com/marketplace/actions/locklint-postgres-migration-safety) (`RadToMe/LockLint@v1`). |
+| [GitHub Action](#github-action-quickstart) | Live on [GitHub Marketplace](https://github.com/marketplace/actions/locklint-postgres-migration-safety) (`RadTome/LockLint@v1`). |
 | [CLI (npm / npx)](#cli) | Live — `npx locklint check db/migrate` or `npm install -g locklint`. |
 | [Engine library](#engine-as-a-library) | Live — `npm install @locklint/engine`. |
 | [Editor LSP](#editor-integration-lsp) | Live — `npm install -g @locklint/lsp` (plus VS Code extension in `editors/vscode`). |
@@ -199,7 +199,7 @@ With [pre-commit](https://pre-commit.com):
 
 ```yaml
 repos:
-  - repo: https://github.com/RadToMe/LockLint
+  - repo: https://github.com/RadTome/LockLint
     rev: v1.1.0   # the latest vX.Y.Z release tag
     hooks:
       - id: locklint

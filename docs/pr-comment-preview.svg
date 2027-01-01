@@ -118,6 +118,6 @@
     <text x="28" y="479" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#7a8492">
       Checked by <tspan fill="#c8f56a">LockLint</tspan> · <tspan fill="#98a3b2">Playground</tspan> · <tspan fill="#98a3b2">Rules</tspan>
     </text>
-    <text x="1044" y="479" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#7a8492">RadToMe/LockLint@v1</text>
+    <text x="1044" y="479" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#7a8492">RadTome/LockLint@v1</text>
   </g>
 </svg>

@@ -286,7 +286,7 @@ export function LandingPage() {
           <div className="mx-auto mt-8 grid max-w-2xl gap-3 text-left sm:grid-cols-3">
             {[
               ['Browser playground', 'No install: the whole engine runs in your tab.'],
-              ['GitHub Action', 'Drop uses: RadToMe/LockLint@v1 into any workflow.'],
+              ['GitHub Action', 'Drop uses: RadTome/LockLint@v1 into any workflow.'],
               ['CLI & npm', 'Run npx locklint check db/migrate anywhere, or use Docker.'],
             ].map(([title, body]) => (
               <div key={title} className="card p-4">

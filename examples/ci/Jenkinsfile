@@ -1,5 +1,5 @@
 // Jenkins declarative pipeline
-// Docs: https://github.com/RadToMe/LockLint
+// Docs: https://github.com/RadTome/LockLint
 pipeline {
   agent any
   stages {

@@ -1,5 +1,5 @@
 # Bitbucket Pipelines
-# Docs: https://github.com/RadToMe/LockLint
+# Docs: https://github.com/RadTome/LockLint
 pipelines:
   pull-requests:
     '**':

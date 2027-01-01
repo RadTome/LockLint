@@ -37,7 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Automated moving major-tag (`v1`) updates in `.github/workflows/release.yml` for stable `v*.*.*` releases.
 
 ### Changed
-- Overhauled `README.md`, `DocsPage`, `LandingPage`, CI examples, and the VS Code extension README for live npm packages (`locklint`, `@locklint/engine`, `@locklint/lsp`) and `RadToMe/LockLint@v1`.
+- Overhauled `README.md`, `DocsPage`, `LandingPage`, CI examples, and the VS Code extension README for live npm packages (`locklint`, `@locklint/engine`, `@locklint/lsp`) and `RadTome/LockLint@v1`.
 
 ### Fixed
 - CLI version reporting now references `ENGINE_VERSION` directly.

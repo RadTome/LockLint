@@ -3,7 +3,7 @@ import { RULES } from '@locklint/engine';
 /** A schema.org node ready to embed as application/ld+json. */
 export type JsonLdNode = Record<string, unknown> & { '@context': 'https://schema.org'; '@type': string };
 
-const REPO_URL = 'https://github.com/RadToMe/LockLint';
+const REPO_URL = 'https://github.com/RadTome/LockLint';
 const ORGANIZATION = { '@type': 'Organization', name: 'LockLint contributors', url: REPO_URL };
 const DEFAULT_SITE = 'https://radtome.github.io/LockLint';
 

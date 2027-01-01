@@ -35,4 +35,4 @@ Exit codes: `0` passed, `1` policy failure, `2` usage or IO error.
 
 The `github` format prints GitHub Actions annotations (`::error file=...,line=...`). The Action in the repository does this and SARIF uploads for you.
 
-MIT licensed. Source and docs: <https://github.com/RadToMe/LockLint>.
+MIT licensed. Source and docs: <https://github.com/RadTome/LockLint>.

@@ -53,4 +53,4 @@ npm run package   # produces locklint-vscode-1.0.0.vsix
 
 - Diagnostics for every open `.sql` file: rule id, severity, lock mode and the suggested fix.
 - Quick fixes that apply the generated safe rewrite for a statement.
-- MIT licensed. Source: <https://github.com/RadToMe/LockLint>
+- MIT licensed. Source: <https://github.com/RadTome/LockLint>

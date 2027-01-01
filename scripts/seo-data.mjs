@@ -1019,9 +1019,9 @@ ALTER TABLE events VALIDATE CONSTRAINT events_user_fk;`,
   {
     slug: 'github-action-postgres-migration',
     title: 'GitHub Action for Postgres migration safety',
-    description: 'A complete GitHub Actions recipe using RadToMe/LockLint@v1 to lint changed Postgres migrations, post PR comments with safe rewrites, and upload SARIF.',
+    description: 'A complete GitHub Actions recipe using RadTome/LockLint@v1 to lint changed Postgres migrations, post PR comments with safe rewrites, and upload SARIF.',
     intro:
-      'A pull request is the right place to catch a dangerous migration: cheap to fix, before the lock is real. The zero-dependency RadToMe/LockLint@v1 GitHub Action runs directly on node24, checks only changed SQL migrations, posts a sticky PR comment with safe rewrites, and uploads SARIF to GitHub Code Scanning.',
+      'A pull request is the right place to catch a dangerous migration: cheap to fix, before the lock is real. The zero-dependency RadTome/LockLint@v1 GitHub Action runs directly on node24, checks only changed SQL migrations, posts a sticky PR comment with safe rewrites, and uploads SARIF to GitHub Code Scanning.',
     ruleIds: ['MS001', 'MS005', 'MS006', 'MS019'],
     badSql: 'ALTER TABLE users ADD COLUMN plan text NOT NULL;',
     goodSql: `ALTER TABLE users ADD COLUMN plan text;
@@ -1029,9 +1029,9 @@ ALTER TABLE users ADD CONSTRAINT users_plan_nn CHECK (plan IS NOT NULL) NOT VALI
 ALTER TABLE users VALIDATE CONSTRAINT users_plan_nn;
 ALTER TABLE users ALTER COLUMN plan SET NOT NULL;`,
     whatHappens:
-      'Without a PR gate, the migration merges and runs later, often in a deploy window with no reviewer looking at locks. With RadToMe/LockLint@v1, findings appear inline as PR annotations, in a sticky PR comment with the generated safe rewrite, and in GitHub Code Scanning via SARIF.',
+      'Without a PR gate, the migration merges and runs later, often in a deploy window with no reviewer looking at locks. With RadTome/LockLint@v1, findings appear inline as PR annotations, in a sticky PR comment with the generated safe rewrite, and in GitHub Code Scanning via SARIF.',
     checklist: [
-      'Add uses: RadToMe/LockLint@v1 with changed-from: auto and comment: true.',
+      'Add uses: RadTome/LockLint@v1 with changed-from: auto and comment: true.',
       'Start non-blocking with fail-on: never for two weeks, then switch to fail-on: high.',
       'Set path: to your framework glob (for example prisma/migrations/**/*.sql, drizzle/**/*.sql, or supabase/migrations/**/*.sql).',
       'Upload the SARIF file with if: always() so findings still land when policy fails.',
@@ -1077,7 +1077,7 @@ CREATE INDEX CONCURRENTLY "users_plan_idx" ON "users" ("plan");`,
       'Adding a NOT NULL column without a default verifies every row under ACCESS EXCLUSIVE, blocking reads and writes. A regular CREATE INDEX holds a SHARE lock that blocks writes for the entire build. Adding a lock_timeout and splitting concurrent indexes avoids cascading queue timeouts.',
     checklist: [
       'Commit generated drizzle/**/*.sql files and review them like application code.',
-      'Add RadToMe/LockLint@v1 with path: drizzle/**/*.sql and changed-from: auto.',
+      'Add RadTome/LockLint@v1 with path: drizzle/**/*.sql and changed-from: auto.',
       'Split CREATE INDEX CONCURRENTLY into a migration that runs outside a transaction block.',
       'Use SET lock_timeout before ALTER TABLE statements on high-traffic tables.',
     ],
@@ -1122,7 +1122,7 @@ CREATE INDEX CONCURRENTLY "projects_org_id_idx" ON "public"."projects" ("org_id"
     whatHappens:
       'An immediate foreign key takes a lock on both the referencing and referenced tables while checking every row. Combined with a NOT NULL column and a non-concurrent index build, Supabase API traffic can stall behind the migration lock queue.',
     checklist: [
-      'Add RadToMe/LockLint@v1 with path: supabase/migrations/**/*.sql and changed-from: auto.',
+      'Add RadTome/LockLint@v1 with path: supabase/migrations/**/*.sql and changed-from: auto.',
       'Add foreign keys with NOT VALID first, then run VALIDATE CONSTRAINT.',
       'Keep CREATE INDEX CONCURRENTLY outside a transaction block.',
       'Set lock_timeout so a blocked migration aborts cleanly instead of piling up API requests.',

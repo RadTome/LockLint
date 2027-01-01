@@ -25,7 +25,7 @@ npx locklint check db/migrate
 npm install -g locklint
 
 # GitHub Action (zero-dependency Node 24)
-# uses: RadToMe/LockLint@v1
+# uses: RadTome/LockLint@v1
 
 # docker
 docker build -t locklint .
@@ -36,12 +36,12 @@ docker run --rm -v "$PWD:/work" -w /work locklint check db/migrate
 
 const PRECOMMIT = `# .pre-commit-config.yaml
 repos:
-  - repo: https://github.com/RadToMe/LockLint
+  - repo: https://github.com/RadTome/LockLint
     rev: v${ENGINE_VERSION}   # use the latest vX.Y.Z release tag
     hooks:
       - id: locklint`;
 
-const MINIMAL_ACTION = `- uses: RadToMe/LockLint@v1
+const MINIMAL_ACTION = `- uses: RadTome/LockLint@v1
   with:
     changed-from: auto     # lint only .sql migrations changed in this PR
     comment: on-findings   # quiet on clean PRs; updates existing comment to "All clear"
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: RadToMe/LockLint@v1
+      - uses: RadTome/LockLint@v1
         with:
           path: "db/migrate/**/*.sql"
           changed-from: auto
@@ -81,7 +81,7 @@ jobs:
           sarif_file: locklint.sarif`;
 
 const GITLAB = `# GitLab CI
-# Docs: https://github.com/RadToMe/LockLint
+# Docs: https://github.com/RadTome/LockLint
 migration-safety:
   image: node:22
   rules:
@@ -94,7 +94,7 @@ migration-safety:
       junit: locklint.xml`;
 
 const AZURE = `# Azure Pipelines
-# Docs: https://github.com/RadToMe/LockLint
+# Docs: https://github.com/RadTome/LockLint
 trigger:
   paths:
     include:
@@ -117,7 +117,7 @@ steps:
       testResultsFiles: locklint.xml`;
 
 const BITBUCKET = `# Bitbucket Pipelines
-# Docs: https://github.com/RadToMe/LockLint
+# Docs: https://github.com/RadTome/LockLint
 pipelines:
   pull-requests:
     '**':
@@ -128,7 +128,7 @@ pipelines:
             - npx --yes locklint check db/migrate --format pretty --fail-on high`;
 
 const JENKINS = `// Jenkins declarative pipeline
-// Docs: https://github.com/RadToMe/LockLint
+// Docs: https://github.com/RadTome/LockLint
 pipeline {
   agent any
   stages {
@@ -438,7 +438,7 @@ export function DocsPage() {
           <CodeBlock className="mt-3" code={ACTION} language="yaml" title=".github/workflows/locklint.yml" />
           <p className="prose-migra mt-3">
             Use <code>@v1</code> to track the latest <code>v1.x</code> release, or pin an exact tag (
-            <code>RadToMe/LockLint@v{ENGINE_VERSION}</code>) or full commit SHA for immutable workflows. Fork
+            <code>RadTome/LockLint@v{ENGINE_VERSION}</code>) or full commit SHA for immutable workflows. Fork
             PRs get a read-only token, so keep the SARIF upload and comment steps in a{' '}
             <code>pull_request_target</code> workflow if you need them there.
           </p>

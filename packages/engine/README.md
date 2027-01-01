@@ -24,4 +24,4 @@ for (const finding of report.findings) {
 - Markdown and SARIF formatting included: `formatMarkdown(report)`, `formatSarif(report)`.
 - Policy: `{ failOn, postgresVersion, tableSizeHint, rules: { MS001: 'off' } }`.
 
-MIT licensed. Source, rules and docs: <https://github.com/RadToMe/LockLint>.
+MIT licensed. Source, rules and docs: <https://github.com/RadTome/LockLint>.

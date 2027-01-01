@@ -1124,7 +1124,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       return 2;
     }
     const config = {
-      $schema: 'https://raw.githubusercontent.com/RadToMe/LockLint/main/locklint.schema.json',
+      $schema: 'https://raw.githubusercontent.com/RadTome/LockLint/main/locklint.schema.json',
       failOn: 'high',
       postgresVersion: 15,
       tableSizeHint: 'medium',

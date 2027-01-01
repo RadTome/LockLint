@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const DEFAULT_REPO = 'RadToMe/LockLint';
+const DEFAULT_REPO = 'RadTome/LockLint';
 const HISTORY_PATH = path.resolve('stats/history.json');
 const REPORT_PATH = path.resolve('STATS.md');
 const MAX_HISTORY_ROWS_IN_REPORT = 30;

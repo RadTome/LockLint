@@ -121,7 +121,7 @@ export function AnalyzerPage() {
   const actionYaml = useMemo(
     () =>
       [
-        '- uses: RadToMe/LockLint@v1',
+        '- uses: RadTome/LockLint@v1',
         '  with:',
         `    path: ${selectedCiPath}`,
         '    changed-from: auto',

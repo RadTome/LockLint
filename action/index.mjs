@@ -4064,7 +4064,7 @@ function formatReports(results, format, fix) {
 }
 // packages/cli/src/action.ts
 var COMMENT_MARKER = "<!-- locklint-report -->";
-var COMMENT_FOOTER = "\n\n---\n_Checked by [LockLint](https://github.com/RadToMe/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_";
+var COMMENT_FOOTER = "\n\n---\n_Checked by [LockLint](https://github.com/RadTome/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_";
 var DEFAULT_PATH = "db/migrate/**/*.sql";
 var MAX_SUMMARY_CHARS = 9e5;
 var MAX_PLAYGROUND_BYTES = 8192;

@@ -1,5 +1,5 @@
 # GitLab CI
-# Docs: https://github.com/RadToMe/LockLint
+# Docs: https://github.com/RadTome/LockLint
 migration-safety:
   image: node:22
   rules:

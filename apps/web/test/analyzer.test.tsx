@@ -110,7 +110,7 @@ describe('analyzer workbench', () => {
 
     const snippet = screen.getByLabelText('GitHub Action workflow snippet');
     expect(snippet.textContent).toContain('path: db/migrate/**/*.sql');
-    expect(snippet.textContent).toContain('uses: RadToMe/LockLint@v1');
+    expect(snippet.textContent).toContain('uses: RadTome/LockLint@v1');
 
     fireEvent.change(screen.getByLabelText('Postgres version'), { target: { value: '16' } });
     fireEvent.change(screen.getByLabelText('Table size hint'), { target: { value: 'huge' } });

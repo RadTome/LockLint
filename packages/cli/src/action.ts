@@ -37,7 +37,7 @@ import type { FileReport, Format, ProjectConfig } from './run.js';
 
 export const COMMENT_MARKER = '<!-- locklint-report -->';
 export const COMMENT_FOOTER =
-  '\n\n---\n_Checked by [LockLint](https://github.com/RadToMe/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_';
+  '\n\n---\n_Checked by [LockLint](https://github.com/RadTome/LockLint) · [Playground](https://radtome.github.io/LockLint/analyzer) · [Rules](https://radtome.github.io/LockLint/rules)_';
 const DEFAULT_PATH = 'db/migrate/**/*.sql';
 const MAX_COMMENT_CHARS = 60_000;
 const MAX_SUMMARY_CHARS = 900_000;

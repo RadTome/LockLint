@@ -1,6 +1,6 @@
 # @locklint/lsp
 
-Language Server for [LockLint](https://github.com/RadToMe/LockLint): live, lock-aware diagnostics for Postgres migrations in any editor with an LSP client.
+Language Server for [LockLint](https://github.com/RadTome/LockLint): live, lock-aware diagnostics for Postgres migrations in any editor with an LSP client.
 
 ```bash
 npm install -g @locklint/lsp

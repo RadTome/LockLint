@@ -340,7 +340,7 @@ function llms(entries) {
 - [Rule catalog](${SITE}/rules): ${RULES.length} documented rules (${RULES[0]?.id ?? 'MS001'}–${RULES.at(-1)?.id ?? 'MS034'}).
 - [Documentation](${SITE}/docs): CLI, GitHub Action, engine library and policy config.
 - [Guide library](${SITE}/guides/): every rule plus practical ORM and zero-downtime playbooks.
-- [Source code](https://github.com/RadToMe/LockLint): MIT licensed, free to self-host.
+- [Source code](https://github.com/RadTome/LockLint): MIT licensed, free to self-host.
 
 ## Machine-readable
 - [llms-full.txt](${SITE}/llms-full.txt): the full Markdown documentation, every rule and guide with SQL.

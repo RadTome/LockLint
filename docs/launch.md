@@ -12,8 +12,8 @@ Postgres people already are.
   - Topics (20): `postgresql`, `postgres`, `database-migrations`, `migration`, `linter`, `static-analysis`, `sql`, `ddl`, `github-actions`, `ci`, `cli`, `typescript`, `developer-tools`, `devops`, `database`, `sarif`, `lsp`, `vscode-extension`, `code-quality`, `schema-migrations`
   - With `gh`:
     ```bash
-    gh repo edit RadToMe/LockLint --homepage "https://radtome.github.io/LockLint/" --description "Catch dangerous Postgres migrations before they lock production. Lock-aware SQL linter with safe rewrites, SARIF, and a browser playground."
-    gh repo edit RadToMe/LockLint --add-topic postgresql --add-topic postgres --add-topic database-migrations --add-topic migration --add-topic linter --add-topic static-analysis --add-topic sql --add-topic ddl --add-topic github-actions --add-topic ci --add-topic cli --add-topic typescript --add-topic developer-tools --add-topic devops --add-topic database --add-topic sarif --add-topic lsp --add-topic vscode-extension --add-topic code-quality --add-topic schema-migrations
+    gh repo edit RadTome/LockLint --homepage "https://radtome.github.io/LockLint/" --description "Catch dangerous Postgres migrations before they lock production. Lock-aware SQL linter with safe rewrites, SARIF, and a browser playground."
+    gh repo edit RadTome/LockLint --add-topic postgresql --add-topic postgres --add-topic database-migrations --add-topic migration --add-topic linter --add-topic static-analysis --add-topic sql --add-topic ddl --add-topic github-actions --add-topic ci --add-topic cli --add-topic typescript --add-topic developer-tools --add-topic devops --add-topic database --add-topic sarif --add-topic lsp --add-topic vscode-extension --add-topic code-quality --add-topic schema-migrations
     ```
 - [ ] Enable Discussions (Settings → General → Features → Discussions) so "false positive / rule request" has a home.
 - [ ] Confirm Pages is publishing from GitHub Actions and the playground loads on mobile.
