@@ -25,7 +25,7 @@ jobs:
         if: env.STATS_APP_CONFIGURED == 'true'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.STATS_APP_ID }}
+          client-id: ${{ secrets.STATS_APP_ID }}
           private-key: ${{ secrets.STATS_APP_PRIVATE_KEY }}
           permission-administration: read
           permission-contents: write
