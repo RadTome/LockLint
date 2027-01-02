@@ -198,6 +198,39 @@
         "clones14d": 301,
         "uniqueCloners14d": 94
       }
+    },
+    {
+      "date": "2027-01-02",
+      "updatedAt": "2027-01-02T13:23:40.437Z",
+      "npm": {
+        "locklint": {
+          "published": true,
+          "lastWeek": 100,
+          "lastMonth": 1028
+        },
+        "@locklint/engine": {
+          "published": true,
+          "lastWeek": 95,
+          "lastMonth": 1055
+        },
+        "@locklint/lsp": {
+          "published": true,
+          "lastWeek": 102,
+          "lastMonth": 950
+        }
+      },
+      "github": {
+        "stars": 0,
+        "forks": 0,
+        "openIssues": 0,
+        "watchers": 0
+      },
+      "traffic": {
+        "views14d": 298,
+        "uniqueVisitors14d": 4,
+        "clones14d": 273,
+        "uniqueCloners14d": 76
+      }
     }
   ]
 }

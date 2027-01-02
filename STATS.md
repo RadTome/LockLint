@@ -2,15 +2,15 @@
 
 Public download and repository metrics for [RadTome/LockLint](https://github.com/RadTome/LockLint).
 
-_Last updated: 2027-01-01 (UTC) · Full historical JSON: [stats/history.json](stats/history.json)_
+_Last updated: 2027-01-02 (UTC) · Full historical JSON: [stats/history.json](stats/history.json)_
 
 ## npm Downloads
 
 | Package | Last 7 Days | Last 30 Days |
 | :--- | ---: | ---: |
-| `locklint` | 455 | 1,022 |
-| `@locklint/engine` | 510 | 1,047 |
-| `@locklint/lsp` | 453 | 943 |
+| `locklint` | 100 | 1,028 |
+| `@locklint/engine` | 95 | 1,055 |
+| `@locklint/lsp` | 102 | 950 |
 
 ## GitHub Repository
 
@@ -25,13 +25,14 @@ _Last updated: 2027-01-01 (UTC) · Full historical JSON: [stats/history.json](st
 
 | Metric | Total | Unique |
 | :--- | ---: | ---: |
-| Views | 278 | 4 |
-| Clones | 301 | 94 |
+| Views | 298 | 4 |
+| Clones | 273 | 76 |
 
-## Daily History (Latest 6 Snapshots)
+## Daily History (Latest 7 Snapshots)
 
 | Date (UTC) | `locklint` /wk | `engine` /wk | `lsp` /wk | Stars | Forks | Views (14d) | Clones (14d) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2027-01-02 | 100 | 95 | 102 | 0 | 0 | 298 | 273 |
 | 2027-01-01 | 455 | 510 | 453 | 0 | 0 | 278 | 301 |
 | 2026-12-27 | 960 | 992 | 880 | 0 | 0 | 250 | 251 |
 | 2026-12-26 | 928 | 960 | 848 | 0 | 0 | 244 | 248 |
